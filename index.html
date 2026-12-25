@@ -93,9 +93,15 @@ button:active{transform:scale(.985)}
 .row-price .mism{color:var(--warn);font-weight:700}
 .row-price .dupm{color:var(--dupfg);font-weight:800}
 .row-price .revm{color:#a16207;font-weight:800}
-.qty{display:flex;align-items:center;background:#f1f5fb;border-radius:12px;overflow:hidden;flex:0 0 auto;direction:ltr}
-.qty button{width:42px;height:46px;font-size:23px;font-weight:700;color:var(--accent-dk);background:#e8effb}
-.qty button:active{background:#d7e3f8}
+.qty{display:flex;align-items:center;gap:6px;flex:0 0 auto;direction:ltr}
+.qty-in{width:58px;height:46px;text-align:center;font-size:20px;font-weight:800;color:#0f172a;
+  background:#fff;border:1.5px solid #cbd5e1;border-radius:12px;font-variant-numeric:tabular-nums;
+  padding:0;-webkit-appearance:none;appearance:none}
+.qty-in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.16)}
+.qty-b{display:flex;flex-direction:column;gap:4px}
+.qty-b button{width:32px;height:21px;font-size:15px;font-weight:700;line-height:1;color:var(--accent-dk);
+  background:#e8effb;border-radius:7px}
+.qty-b button:active{background:#d7e3f8}
 .qty .n{min-width:46px;text-align:center;font-weight:800;font-size:18px;font-variant-numeric:tabular-nums;direction:ltr}
 .row-del{width:34px;height:46px;border-radius:12px;color:#94a3b8;font-size:17px;flex:0 0 auto}
 .row-del:active{background:#fee2e2;color:var(--bad)}
@@ -1178,8 +1184,21 @@ button:active{transform:scale(.985)}
     toastTimer = setTimeout(function () { t.hidden = true; }, ms || 1900);
   };
 
-  /* ---------------- الشيتات ---------------- */
-  A.openSheet = function (html, onMount) {
+  // لصق من الكليبورد: بياخد أول رقم (٤ خانات وأكثر) من النص المنسوخ، وإلا النص كله
+  A.pasteFromClipboard = function (cb) {
+    var nav = navigator.clipboard;
+    if (!nav || !nav.readText) { A.toast('اللصق مش متاح هنا — اكتب الرقم بإيدك', 3000); return; }
+    nav.readText().then(function (t) {
+      var v = String(t || '').trim();
+      if (!v) { A.toast('الكليبورد فاضي', 2200); return; }
+      var m = v.match(/\d{4,16}/);
+      cb(m ? m[0] : v);
+    }).catch(function () {
+      A.toast('مش عارف أقرا الكليبورد — اسمح باللصق أو اكتب الرقم', 3400);
+    });
+  };
+
+  /* ---------------- الشيتات ---------------- */  A.openSheet = function (html, onMount) {
     var back = $('sheetBack'), inner = $('sheetInner');
     inner.innerHTML = html;
     back.hidden = false;
@@ -1224,9 +1243,11 @@ button:active{transform:scale(.985)}
           + extra
           + '</div>'
           + '<div class="qty">'
-          + '<button data-act="minus" aria-label="ناقص">−</button>'
-          + '<div class="n">' + L.qty + '</div>'
+          + '<input class="qty-in" data-qty="' + L.id + '" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="' + L.qty + '" aria-label="الكمية">'
+          + '<div class="qty-b">'
           + '<button data-act="plus" aria-label="زائد">+</button>'
+          + '<button data-act="minus" aria-label="ناقص">−</button>'
+          + '</div>'
           + '</div>'
           + '<button class="row-del" data-act="del" aria-label="حذف">✕</button>'
           + '</div>';
@@ -1288,6 +1309,39 @@ button:active{transform:scale(.985)}
 
   /* ---------------- أحداث القائمة ---------------- */
   function bindList() {
+    // الكمية: خانة كتابة — بتتسجل أول ما يكتب، وبتتظبط لما يسيب الخانة
+    function qtyOf(inp) {
+      var v = String(inp.value || '').replace(/\D/g, '').slice(0, 5);
+      if (v !== inp.value) inp.value = v;
+      var q = parseInt(v, 10);
+      return isFinite(q) && q > 0 ? Math.min(99999, q) : 0;
+    }
+    $('list').addEventListener('input', function (ev) {
+      var inp = ev.target.closest('.qty-in');
+      if (!inp) return;
+      var q = qtyOf(inp);
+      if (q) { A.setQty(inp.getAttribute('data-qty'), q); A.ui.renderTotals(); }
+    });
+    $('list').addEventListener('focusout', function (ev) {
+      var inp = ev.target.closest('.qty-in');
+      if (!inp) return;
+      var id = inp.getAttribute('data-qty');
+      var q = qtyOf(inp);
+      if (!q) {
+        var lines = A.lines(), prev = 1;
+        for (var i = 0; i < lines.length; i++) if (lines[i].id === id) { prev = lines[i].qty; break; }
+        q = prev;
+      }
+      inp.value = q;
+      A.setQty(id, q);
+      A.ui.renderTotals();
+    });
+    $('list').addEventListener('keydown', function (ev) {
+      var inp = ev.target.closest('.qty-in');
+      if (!inp) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); inp.blur(); }
+    });
+
     $('list').addEventListener('click', function (ev) {
       var btn = ev.target.closest('[data-act]');
       if (!btn) return;
@@ -1704,6 +1758,7 @@ button:active{transform:scale(.985)}
 
         var isCode = tab === 'code';
         body.innerHTML = '<div class="kp-display" id="mVal">—</div>'
+          + '<button class="btn ghost wide" id="mPaste" style="margin:8px 0 2px">📋 لصق من الكليبورد</button>'
           + '<div class="kp-grid">'
           + ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(function (d) {
               return '<button data-kp="d" data-v="' + d + '">' + d + '</button>';
@@ -1713,27 +1768,38 @@ button:active{transform:scale(.985)}
           + '<button class="go" data-kp="ok">إضافة</button>'
           + '</div>'
           + '<div class="sheet-sub" style="margin:10px 0 0">' + (isCode
-              ? 'اكتب كود الصنف (اللي في الدليل) — بيتطابق على الكود مباشرة.'
-              : 'اكتب الباركود اللي على الفاتورة — بيتطابق على الكود أو الباركود.') + '</div>';
+              ? 'اكتب كود الصنف (اللي في الدليل) — بيتطابق على الكود مباشرة. أو الزق كود منسوخ.'
+              : 'اكتب الباركود اللي على الفاتورة — بيتطابق على الكود أو الباركود. أو الزق رقم منسوخ.') + '</div>';
 
         var disp = body.querySelector('#mVal');
         val = '';
+
+        function submitVal() {
+          if (!val) { A.toast('اكتب رقم الأول'); return; }
+          if (isCode) {
+            var it = A.matchByCode(val);
+            if (it) { A.addItemLine(it); A.ui.render(); A.toast('اتضاف: ' + it.name, 1800); }
+            else A.toast('الكود ' + val + ' مش في الدليل', 2600);
+          } else {
+            A.handleScan(val);
+          }
+          val = ''; disp.textContent = '—';
+        }
+
+        body.querySelector('#mPaste').addEventListener('click', function () {
+          A.pasteFromClipboard(function (v) {
+            val = v;
+            disp.textContent = val;
+            submitVal();
+          });
+        });
+
         body.querySelectorAll('[data-kp]').forEach(function (b) {
           b.addEventListener('click', function () {
             var act = b.getAttribute('data-kp');
             if (act === 'd') { if (val.length < 14) { val += b.getAttribute('data-v'); disp.textContent = val; } }
             else if (act === 'back') { val = val.slice(0, -1); disp.textContent = val || '—'; }
-            else if (act === 'ok') {
-              if (!val) { A.toast('اكتب رقم الأول'); return; }
-              if (isCode) {
-                var it = A.matchByCode(val);
-                if (it) { A.addItemLine(it); A.ui.render(); A.toast('اتضاف: ' + it.name, 1800); }
-                else A.toast('الكود ' + val + ' مش في الدليل', 2600);
-              } else {
-                A.handleScan(val);
-              }
-              val = ''; disp.textContent = '—';
-            }
+            else if (act === 'ok') submitVal();
           });
         });
       }
