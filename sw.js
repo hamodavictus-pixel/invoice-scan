@@ -1,6 +1,7 @@
 // غيّر رقم النسخة مع كل تحديث للملفات
-var CACHE = 'invoice-scan-v2';   // v2: إصلاح المطابقة + الشكل الجديد + الأيقونة
+var CACHE = 'invoice-scan-v3';   // v3: خطوط Cairo + JetBrains Mono (وضع D)
 var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
+  'cairo.ttf', 'jbmono.ttf',
   'tesseract.min.js', 'worker.min.js', 'eng.traineddata.gz',
   'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js'];
 self.addEventListener('install', function (e) {
