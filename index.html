@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="مسح فاتورة">
 <meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.json">
 <title>مسح فاتورة مورد</title>
 <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAYAAAA9zQYyAAADfUlEQVR4nO3cS1IbVwCGUYnyClJhCc7C4oyzmIxDFhaW4FS24AxSdvkhUD9uq1sf58zVauDTzwVRnE8H8P7Dx0973wPrPT89nve+h11uQMBvwx6B3+wJRfy23SruTZ9ExFyyZdybXFjITLFF2A+jLyhmptqilWGvECGzxqi1HrLQYmatUQ2telUImS2sWevFCy1mtrKmrUVBi5mtLW1sdtBi5laWtDYraDFza3Obmxy0mNnLnPYmBS1m9ja1watBi5mjmNLi8Le+YU+vBm2dOZprTb4YtJg5qtfadOQg5WLQ1pmje6nRH4IWM/fiUquOHKR8E7R15t5836yFJkXQpHwJ2nGDe/V1uxaaFEGT8nA6OW5w/z43bKFJETQpgibl7PxMiYUmRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0Ke9u8SR///nzosf98ts/s6895TFrHnftOteuN/VzseTx1z6GOV+Hpfe/9PM4ioUmRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSTm///Dx0943AaNYaFIETYqgSRE0KYImRdCkCJoUQZMiaFLe7X0Dv//60963wEB//PXvrs9voUkRNCmCJkXQpPjzUVIsNCkPz0+P571vAkZ4fno8W2hSBE2KoEl5OJ3+P3vsfSOwxueGLTQpgiblS9COHdyrr9u10KQImpRvgnbs4N5836yFJuWHoK009+JSqxcXWtQc3UuNOnKQ8mLQVpqjeq3NVxda1BzNtSYdOUi5GrSV5iimtDhpoUXN3qY2OPnIIWr2Mqe9WWdoUXNrc5ub/UOhqLmVJa0t+i2HqNna0sYW/9pO1GxlTVtDovTvxBhhxEgOeWPFWrPWqIaGh2itmWP0GA5/69taM9UWrWwan7Xmki1H72ZrKu637VbfuXc5Hoj7bdjj+HmI867AG47w89N/oYLaz4m0aukAAAAASUVORK5CYII=">
 <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAYAAAA9zQYyAAADfUlEQVR4nO3cS1IbVwCGUYnyClJhCc7C4oyzmIxDFhaW4FS24AxSdvkhUD9uq1sf58zVauDTzwVRnE8H8P7Dx0973wPrPT89nve+h11uQMBvwx6B3+wJRfy23SruTZ9ExFyyZdybXFjITLFF2A+jLyhmptqilWGvECGzxqi1HrLQYmatUQ2telUImS2sWevFCy1mtrKmrUVBi5mtLW1sdtBi5laWtDYraDFza3Obmxy0mNnLnPYmBS1m9ja1watBi5mjmNLi8Le+YU+vBm2dOZprTb4YtJg5qtfadOQg5WLQ1pmje6nRH4IWM/fiUquOHKR8E7R15t5836yFJkXQpHwJ2nGDe/V1uxaaFEGT8nA6OW5w/z43bKFJETQpgibl7PxMiYUmRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0Ke9u8SR///nzosf98ts/s6895TFrHnftOteuN/VzseTx1z6GOV+Hpfe/9PM4ioUmRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSRE0KYImRdCkCJoUQZMiaFIETYqgSTm///Dx0943AaNYaFIETYqgSRE0KYImRdCkCJoUQZMiaFLe7X0Dv//60963wEB//PXvrs9voUkRNCmCJkXQpPjzUVIsNCkPz0+P571vAkZ4fno8W2hSBE2KoEl5OJ3+P3vsfSOwxueGLTQpgiblS9COHdyrr9u10KQImpRvgnbs4N5836yFJuWHoK009+JSqxcXWtQc3UuNOnKQ8mLQVpqjeq3NVxda1BzNtSYdOUi5GrSV5iimtDhpoUXN3qY2OPnIIWr2Mqe9WWdoUXNrc5ub/UOhqLmVJa0t+i2HqNna0sYW/9pO1GxlTVtDovTvxBhhxEgOeWPFWrPWqIaGh2itmWP0GA5/69taM9UWrWwan7Xmki1H72ZrKu637VbfuXc5Hoj7bdjj+HmI867AG47w89N/oYLaz4m0aukAAAAASUVORK5CYII=">
@@ -406,7 +407,9 @@ button:active{transform:scale(.985)}
     try {
       var s = A.state;
       localStorage.setItem(LS_KEY, JSON.stringify({ invoices: s.invoices, currentId: s.currentId }));
-    } catch (e) {}
+    } catch (e) {
+      if (A.toast) setTimeout(function () { A.toast('⚠ الحفظ فشل! صدّر الفاتورة دلوقتي', 6000); }, 0);
+    }
   };
 
   A.loadState = function () {
@@ -561,7 +564,7 @@ button:active{transform:scale(.985)}
     var n = A.norm(raw);
     if (!n) return null;
     if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
-    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1)))), how: 'كود الصنف' };
+    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1)))), how: 'كود تقريبي' };
 
     // الاسم: بنجربها بس لما النص فيه حروف (مش رقم)
     if (/[^\d\s]/.test(String(raw)) && m.loaded) {
@@ -570,7 +573,7 @@ button:active{transform:scale(.985)}
     }
 
     if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
-    if (n.length > 7 && m.byBarcode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byBarcode.get(n.slice(0, -1)))), how: 'الباركود' };
+    if (n.length > 7 && m.byBarcode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byBarcode.get(n.slice(0, -1)))), how: 'باركود تقريبي' };
     return null;
   };
 
@@ -580,7 +583,6 @@ button:active{transform:scale(.985)}
     if (!n) return null;
     var m = A.master;
     if (m.byCode.has(n)) return A.itemAt(pickIdx(m.byCode.get(n)));
-    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1))));
     return null;
   };
 
@@ -644,7 +646,7 @@ button:active{transform:scale(.985)}
     var line = {
       id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       raw: String(raw).trim(), qty: 1, scans: 1,
-      matched: !!hit, how: hit ? hit.how : '',
+      matched: !!hit, how: hit ? hit.how : '', review: !!hit && /تقريبي/.test(hit.how),
       name: hit ? hit.item.name : '',
       barcode: hit ? hit.item.barcode : '',
       code: hit ? hit.item.code : '',
@@ -699,7 +701,7 @@ button:active{transform:scale(.985)}
     for (var i = 0; i < lines.length; i++) {
       var L = lines[i];
       if (L.id === lineId) {
-        L.matched = true; L.how = 'اختيار يدوي';
+        L.matched = true; L.how = 'اختيار يدوي'; L.review = false;
         L.name = item.name; L.barcode = item.barcode; L.code = item.code;
         L.unit = item.unit; L.supplier = item.supplier;
         L.cost = item.cost; L.price = item.price;
@@ -755,9 +757,9 @@ button:active{transform:scale(.985)}
       if (!v) { L.matched = false; L.name = ''; L.code = ''; L.cost = NaN; L.price = NaN; A.saveState(); return L; }
       var hit = A.match(v);
       if (hit) {
-        L.matched = true; L.how = 'تعديل يدوي';
+        L.matched = true; L.how = 'تعديل يدوي'; L.review = /تقريبي/.test(hit.how);
         L.name = hit.item.name; L.code = hit.item.code;
-        L.supplier = L.supplier || hit.item.supplier;
+        L.supplier = hit.item.supplier; L.unit = hit.item.unit;
         L.cost = hit.item.cost; L.price = hit.item.price;
       } else {
         L.matched = false; L.name = ''; L.code = ''; L.cost = NaN; L.price = NaN;
@@ -1199,7 +1201,8 @@ button:active{transform:scale(.985)}
   };
 
   /* ---------------- الشيتات ---------------- */  A.openSheet = function (html, onMount) {
-    var back = $('sheetBack'), inner = $('sheetInner');
+    var back = $('sheetBack'), old = $('sheetInner'), inner = old.cloneNode(false);
+    old.replaceWith(inner);
     inner.innerHTML = html;
     back.hidden = false;
     if (A.scan && A.scan.pause) A.scan.pause();
@@ -1355,10 +1358,10 @@ button:active{transform:scale(.985)}
 
       if (act === 'plus') { A.setQty(id, line.qty + 1); A.ui.render(); A.ui.flash(id); }
       else if (act === 'minus') {
-        if (line.qty <= 1) { A.deleteLine(id); A.ui.render(); A.toast('اتحذف'); }
+        if (line.qty <= 1) { if (!confirm('حذف السطر؟')) return; A.deleteLine(id); A.ui.render(); A.toast('اتحذف'); }
         else { A.setQty(id, line.qty - 1); A.ui.render(); A.ui.flash(id); }
       }
-      else if (act === 'del') { A.deleteLine(id); A.ui.render(); A.toast('اتحذف'); }
+      else if (act === 'del') { if (!confirm('حذف السطر؟')) return; A.deleteLine(id); A.ui.render(); A.toast('اتحذف'); }
       else if (act === 'edit') { A.sheets.editLine(line); }
     });
   }
@@ -1894,7 +1897,7 @@ button:active{transform:scale(.985)}
         if (!b) return;
         var act = b.getAttribute('data-x');
         if (act === 'close') A.closeSheet();
-        else if (act === 'del') { A.deleteLine(line.id); A.ui.render(); A.closeSheet(); A.toast('اتحذف'); }
+        else if (act === 'del') { if (!confirm('حذف السطر؟')) return; A.deleteLine(line.id); A.ui.render(); A.closeSheet(); A.toast('اتحذف'); }
         else if (act === 'qty') {
           A.closeSheet();
           A.keypad({
@@ -2003,7 +2006,7 @@ button:active{transform:scale(.985)}
         });
         el.querySelector('[data-del]').addEventListener('click', function () {
           if (A.state.invoices.length <= 1) { A.toast('لازم فاتورة واحدة على الأقل'); return; }
-          A.deleteInvoice(id);
+          if (!confirm('حذف الفاتورة بكل أصنافها؟')) return; A.deleteInvoice(id);
           A.ui.render();
           A.ui.chips();
           A.sheets.invoices();
@@ -2082,7 +2085,7 @@ button:active{transform:scale(.985)}
             A.toast('الدليل اتشال من الجهاز');
           });
         } else if (act === 'clear') {
-          var c = A.current();
+          if (!confirm('مسح كل أصناف الفاتورة؟')) return; var c = A.current();
           if (c) { c.lines = []; A.saveState(); }
           A.ui.render();
           A.closeSheet();
@@ -2194,7 +2197,7 @@ button:active{transform:scale(.985)}
         var del = ev.target.closest('[data-del]');
         if (!del) return;
         var row = ev.target.closest('[data-id]');
-        A.deleteLine(row.getAttribute('data-id'));
+        if (!confirm('حذف السطر؟')) return; A.deleteLine(row.getAttribute('data-id'));
         renderTable();
       });
 
@@ -3013,17 +3016,39 @@ button:active{transform:scale(.985)}
     });
   };
 
+  /* ---------- CSV -> TSV ---------- */
+  function toTsv(text) {
+    text = text.replace(/^\uFEFF/, '');
+    var first = text.slice(0, text.indexOf('\n') >>> 0);
+    if (first.indexOf('\t') >= 0) return text;
+    var sep = first.split(';').length > first.split(',').length ? ';' : ',';
+    var out = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (q) {
+        if (c !== '"') cell += (c === '\n' || c === '\t' || c === '\r') ? ' ' : c;
+        else if (text[i + 1] === '"') { cell += '"'; i++; }
+        else q = false;
+      } else if (c === '"' && cell === '') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n') { row.push(cell); out.push(row.join('\t')); row = []; cell = ''; }
+      else if (c !== '\r') cell += c === '\t' ? ' ' : c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); out.push(row.join('\t')); }
+    return out.join('\n');
+  }
+
   /* ---------- فك الضغط ---------- */
   async function toText(buf) {
     var bytes = new Uint8Array(buf);
     var isGz = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-    if (!isGz) return new TextDecoder('utf-8').decode(bytes);
+    if (!isGz) return toTsv(new TextDecoder('utf-8').decode(bytes));
     if (!('DecompressionStream' in window)) {
       throw new Error('iOS قديم — التطبيق محتاج iOS 16.4 أو أحدث عشان يفتح ملف .gz');
     }
     var ds = new DecompressionStream('gzip');
     var stream = new Blob([buf]).stream().pipeThrough(ds);
-    return await new Response(stream).text();
+    return toTsv(await new Response(stream).text());
   }
 
   async function loadFromRecord(rec) {
@@ -3054,12 +3079,15 @@ button:active{transform:scale(.985)}
         bootBar(12);
         bootMsg('بنفك الضغط…');
         await new Promise(function (r) { setTimeout(r, 30); });
-        await A.idbSet('master', { buf: buf, name: f.name, at: Date.now() });
         var n = await loadFromRecord({ buf: buf });
+        if (!n) throw new Error('مفيش أصناف في الملف — راجع الأعمدة');
+        await A.idbSet('master', { buf: buf, name: f.name, at: Date.now() });
         bootDone();
         A.ui.masterChip();
         A.toast('الدليل جاهز: ' + A.fmtInt(n) + ' صنف', 2600);
       } catch (e) {
+        try { await loadFromRecord(await A.idbGet('master')); } catch (e2) {}
+        A.ui.masterChip();
         bootDone();
         A.toast('مشكلة في الملف: ' + (e && e.message ? e.message : 'خطأ'), 4500);
       }
@@ -3069,6 +3097,7 @@ button:active{transform:scale(.985)}
 
   /* ---------- التشغيل ---------- */
   async function boot() {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
     A.loadState();
     A.initUI();
 
