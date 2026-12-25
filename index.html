@@ -200,6 +200,18 @@ button:active{transform:scale(.985)}
 .seg{display:flex;gap:6px;margin-bottom:8px}
 .seg button{flex:1 1 0;height:38px;border-radius:10px;background:#eef2f9;font-size:13px;font-weight:600;color:#334155}
 .seg button.on{background:var(--accent);color:#fff}
+
+/* ---------- تصوير / معرض ---------- */
+.cam-tools{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center;gap:8px;z-index:2}
+.tool{background:rgba(15,23,42,.72);color:#fff;padding:9px 15px;border-radius:999px;font-size:14px;
+  font-weight:700;border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(2px)}
+.tool:active{background:rgba(15,23,42,.9)}
+.cam-busy{position:absolute;inset:0;background:rgba(8,14,26,.72);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:12px;z-index:5;color:#fff}
+.cam-busy-t{font-size:14px;font-weight:700}
+.spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(255,255,255,.25);
+  border-top-color:#60a5fa;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -231,6 +243,14 @@ button:active{transform:scale(.985)}
   <div class="cam-msg" id="camMsg">صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة</div>
   <button id="btnCam" class="cam-btn">تشغيل الكاميرا</button>
   <button id="btnTorch" class="torch-btn" hidden>💡</button>
+  <div class="cam-tools">
+    <button id="btnShot" class="tool" hidden>📷 تصوير</button>
+    <button id="btnPick" class="tool">🖼 من المعرض</button>
+  </div>
+  <div class="cam-busy" id="camBusy" hidden>
+    <div class="spin"></div>
+    <div class="cam-busy-t">بقرا الصورة…</div>
+  </div>
 </section>
 
 <section class="listwrap">
@@ -790,8 +810,8 @@ button:active{transform:scale(.985)}
   var CFG = {
     wantW: 1920, wantH: 1080,      // دقة أعلى من الكاميرا
     bandMaxWidth: 1400,            // تصغير الكادر الكامل (المسار السريع)
-    gridCols: 3, gridRows: 4,      // شبكة المسار التفصيلي
-    gridCellW: 0.55, gridCellH: 0.40,   // حجم الخلية نسبةً للكادر (بتتحرك بنوافذ متراكبة)
+    gridCols: 4, gridRows: 5,      // شبكة المسار التفصيلي
+    gridCellW: 0.55, gridCellH: 0.36,   // حجم الخلية نسبةً للكادر (بتتحرك بنوافذ متراكبة)
     gridScale: 0.85,
     idleFineEvery: 3,              // لما مفيش حاجة في الكادر: الشبكة كل ٣ محاولات
     tickMs: 190,                   // كل قد إيه نحاول نقرا
@@ -799,6 +819,8 @@ button:active{transform:scale(.985)}
     perCodeCooldownMs: 1200,       // أمان إضافي ضد التكرار اللحظي
     graceTicks: 3                  // الباركود يغيب لثانيتين قبل ما نعتبره خرج من الكادر
   };
+
+  S.cfg = CFG;   // للضبط والاختبار
 
   var video = null, stream = null, track = null;
   var canvas = document.createElement('canvas');
@@ -933,7 +955,7 @@ button:active{transform:scale(.985)}
   // بيرجّع كل الباركودات اللي في المصدر (فيديو أو صورة)
   // (١) الكادر كله بدقة مصغّرة — بيمسك الباركود الكبير القريب
   // (٢) شبكة خلايا بنوافذ متراكبة بحجم باركود واحد — كل خلية بتقرا واحد، فبنلم كل اللي في الكادر
-  function readAll(src, vw, vh, doFine) {
+  function readAll(src, vw, vh, doFine, cellW, cellH) {
     var found = [], seenHere = {};
 
     function push(t) {
@@ -948,7 +970,7 @@ button:active{transform:scale(.985)}
     if (doFine === false) return found;
 
     var cols = CFG.gridCols, rows = CFG.gridRows;
-    var cw = Math.round(vw * CFG.gridCellW), ch = Math.round(vh * CFG.gridCellH);
+    var cw = Math.round(vw * (cellW || CFG.gridCellW)), ch = Math.round(vh * (cellH || CFG.gridCellH));
     cw = Math.min(vw, Math.max(240, cw));
     ch = Math.min(vh, Math.max(140, ch));
     for (var r = 0; r < rows; r++) {
@@ -966,6 +988,63 @@ button:active{transform:scale(.985)}
   S.decodeImageElement = function (imgEl) {
     initReader();
     return readAll(imgEl, imgEl.naturalWidth || imgEl.width, imgEl.naturalHeight || imgEl.height, true);
+  };
+
+  /* ---------------- تصوير صورة ثابتة / صورة من المعرض ---------------- */
+  var MAX_SIDE = 2600;
+
+  function toCanvas(src, w, h) {
+    var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    var cx = c.getContext('2d');
+    cx.drawImage(src, 0, 0, w, h, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  // صورة ثابتة من الكاميرا: takePhoto لو متاح (دقة أعلى)، وإلا فريم الفيديو الحالي
+  S.grabPhoto = async function () {
+    if (track && window.ImageCapture) {
+      try {
+        var ic = new ImageCapture(track);
+        var blob = await ic.takePhoto();
+        var bmp = await createImageBitmap(blob);
+        var c = toCanvas(bmp, bmp.width, bmp.height);
+        if (bmp.close) bmp.close();
+        return c;
+      } catch (e) {}
+    }
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) throw new Error('الكاميرا مش شغالة');
+    return toCanvas(video, vw, vh);
+  };
+
+  // صورة من ملف/معرض
+  S.grabFile = async function (file) {
+    var bmp = null;
+    try { bmp = await createImageBitmap(file); } catch (e) {}
+    if (bmp) {
+      var c = toCanvas(bmp, bmp.width, bmp.height);
+      if (bmp.close) bmp.close();
+      return c;
+    }
+    var url = URL.createObjectURL(file);
+    try {
+      var img = new Image();
+      img.src = url;
+      await img.decode();
+      return toCanvas(img, img.naturalWidth, img.naturalHeight);
+    } finally {
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    }
+  };
+
+  // مسح أي canvas بنفس مسار المسح المتعدد
+  S.scanCanvas = function (canvasEl) {
+    initReader();
+    // الصور الثابتة بتاخد خلايا أكبر شوية (باركود أصغر في الصورة) وبدون تصغير
+    return readAll(canvasEl, canvasEl.width, canvasEl.height, true);
   };
 
   var actx = null;
@@ -1189,7 +1268,7 @@ button:active{transform:scale(.985)}
     var b = $('camBurst');
     if (!b) return;
     b.hidden = false;
-    b.textContent = n > 1 ? ('✓ اتقرا ' + n + ' باركودات') : '✓ باركود واحد';
+    b.textContent = n > 1 ? ('✓ اتقرا ' + n + ' باركودات') : (n === 1 ? '✓ باركود واحد' : 'مفيش باركود');
     clearTimeout(burstTimer);
     burstTimer = setTimeout(function () { b.hidden = true; }, 2600);
   };
@@ -1238,14 +1317,69 @@ button:active{transform:scale(.985)}
     else A.toast(L.name, 1200);
   };
 
+  /* ---------------- صورة ثابتة ---------------- */
+  var photoBusy = false;
+
+  function busy(on, text) {
+    var el = $('camBusy');
+    if (!el) return;
+    if (text) el.querySelector('.cam-busy-t').textContent = text;
+    el.hidden = !on;
+  }
+
+  A.scanPhoto = async function (getCanvas, label) {
+    if (photoBusy) return;
+    photoBusy = true;
+    A.scan.pause();
+    busy(true, label || 'بقرا الصورة…');
+    try {
+      await new Promise(function (r) { setTimeout(r, 60); });
+      var canvas = await getCanvas();
+      var texts = A.scan.scanCanvas(canvas);
+      busy(false);
+      if (!texts || !texts.length) {
+        A.showBurst(0);
+        A.toast('مفيش باركود واضح — قرّب أو حسّن الإضاءة', 3400);
+      } else {
+        A.handleBurst(texts);
+      }
+    } catch (e) {
+      busy(false);
+      A.toast('مش عارف أقرا الصورة: ' + (e && e.message ? e.message : 'خطأ'), 3400);
+    } finally {
+      photoBusy = false;
+      A.scan.resume();
+    }
+  };
+
+  function pickFromGallery() {
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'image/*';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', function () {
+      var f = inp.files && inp.files[0];
+      inp.remove();
+      if (!f) return;
+      A.scanPhoto(function () { return A.scan.grabFile(f); }, 'بقرا الصورة…');
+    });
+    inp.click();
+  }
+
   /* ---------------- أزرار ---------------- */
   function bindBars() {
+    $('btnShot').addEventListener('click', function () {
+      A.scanPhoto(function () { return A.scan.grabPhoto(); }, 'بصور وبقرا…');
+    });
+    $('btnPick').addEventListener('click', pickFromGallery);
     $('btnCam').addEventListener('click', async function () {
       var ok = await A.scan.start();
       if (ok) {
         $('camBox').classList.add('live');
         $('camMsg').textContent = 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة';
         if (A.scan.torchSupported) $('btnTorch').hidden = false;
+        $('btnShot').hidden = false;
         if (!A.supplier()) A.toast('متنساش تختار المورد الأول', 2600);
       }
     });
