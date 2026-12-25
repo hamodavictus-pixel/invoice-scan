@@ -63,7 +63,7 @@ button:active{transform:scale(.985)}
 .cam-guide .c4{bottom:0;left:0;border-right:0;border-top:0}
 .cam-burst{position:absolute;top:8px;right:8px;background:rgba(22,163,74,.95);color:#fff;font-size:13px;
   font-weight:800;padding:7px 12px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
-.cam-msg{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#e2e8f0;font-size:13px;
+.cam-msg{position:absolute;left:0;right:0;bottom:58px;padding:0 12px;text-align:center;color:#e2e8f0;font-size:13px;
   text-shadow:0 1px 4px #000;pointer-events:none}
 .cam-btn{position:absolute;inset:auto 0 50% 0;margin:auto;width:190px;height:56px;border-radius:999px;
   background:rgba(37,99,235,.95);color:#fff;font-weight:700;font-size:17px;box-shadow:0 6px 18px rgba(0,0,0,.3)}
@@ -203,7 +203,10 @@ button:active{transform:scale(.985)}
 .seg button.on{background:var(--accent);color:#fff}
 
 /* ---------- تصوير / معرض ---------- */
-.cam-tools{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center;gap:8px;z-index:2}
+.shutter{position:absolute;left:50%;transform:translateX(-50%);bottom:64px;width:76px;height:76px;border-radius:50%;
+  background:#fff;border:5px solid rgba(255,255,255,.45);box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:3}
+.shutter:active{transform:translateX(-50%) scale(.94)}
+.cam-tools{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:8px;z-index:2}
 .tool{background:rgba(15,23,42,.72);color:#fff;padding:9px 15px;border-radius:999px;font-size:14px;
   font-weight:700;border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(2px)}
 .tool:active{background:rgba(15,23,42,.9)}
@@ -213,6 +216,15 @@ button:active{transform:scale(.985)}
 .spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(255,255,255,.25);
   border-top-color:#60a5fa;animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
+
+.cam-cta{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;z-index:2}
+.cam-primary{width:min(84%,320px);height:62px;border-radius:16px;background:#2563eb;color:#fff;font-weight:800;
+  font-size:18px;box-shadow:0 8px 22px rgba(37,99,235,.4)}
+.cam-primary:active{background:#1d4ed8}
+.cam-secondary{width:min(60%,220px);height:46px;border-radius:14px;background:rgba(255,255,255,.14);color:#fff;
+  font-weight:700;font-size:15px;border:1px solid rgba(255,255,255,.3)}
+.cam.live .cam-cta{display:none}
 </style>
 </head>
 <body>
@@ -241,12 +253,15 @@ button:active{transform:scale(.985)}
   <video id="video" playsinline muted autoplay></video>
   <div class="cam-guide"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i></div>
   <div class="cam-burst" id="camBurst" hidden></div>
-  <div class="cam-msg" id="camMsg">صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة</div>
-  <button id="btnCam" class="cam-btn">تشغيل الكاميرا</button>
+  <div class="cam-msg" id="camMsg">صوّر الورقة أو الجدول — التطبيق يقرا الأكواد لوحده</div>
+  <div class="cam-cta">
+    <button id="btnCam" class="cam-primary">صوّر الورقة واقراها</button>
+    <button id="btnPick" class="cam-secondary">من المعرض</button>
+  </div>
+  <button id="btnShot" class="shutter" hidden aria-label="تصوير"></button>
   <button id="btnTorch" class="torch-btn" hidden>💡</button>
   <div class="cam-tools">
-    <button id="btnShot" class="tool">تصوير</button>
-    <button id="btnPick" class="tool">من المعرض</button>
+    <button id="btnLive" class="tool">مسح باركود مباشر</button>
   </div>
   <div class="cam-busy" id="camBusy" hidden>
     <div class="spin"></div>
@@ -259,7 +274,7 @@ button:active{transform:scale(.985)}
   <div id="empty" class="empty">
     <div class="empty-ico">▤</div>
     <div>لسه مفيش أصناف</div>
-    <div class="empty-sub">اضغط "تشغيل الكاميرا" وابدأ تمسح</div>
+    <div class="empty-sub">اضغط "صوّر الورقة واقراها" وابدأ</div>
   </div>
 </section>
 
@@ -316,6 +331,8 @@ button:active{transform:scale(.985)}
   };
   A.lines = function () { var c = A.current(); return c ? c.lines : []; };
   A.supplier = function () { var c = A.current(); return (c && c.supplier) || ''; };
+  // مصدر رقم المورد: 'paper' (هيدر الورقة) أو 'items' (من أصناف الورقة) أو '' (اختاره المستخدم)
+  A.supplierFrom = function () { var c = A.current(); return (c && c.supplierFrom) || ''; };
 
   A.newId = function () { return 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); };
 
@@ -361,12 +378,22 @@ button:active{transform:scale(.985)}
     return false;
   };
 
-  A.setSupplier = function (sup) {
+  A.setSupplier = function (sup, from) {
     var c = A.current();
     if (!c) return;
     c.supplier = sup || '';
+    c.supplierFrom = sup ? (from || '') : '';
     c.updatedAt = Date.now();
     A.saveState();
+  };
+
+  // بيدور على مورد برقمه في قائمة الموردين (اللي جاية من الدليل)
+  A.findSupplier = function (no) {
+    var n = A.norm(no);
+    if (!n) return null;
+    var list = A.master.supplierList || [];
+    for (var i = 0; i < list.length; i++) if (A.norm(list[i].no) === n) return list[i];
+    return null;
   };
 
   A.saveState = function () {
@@ -562,6 +589,8 @@ button:active{transform:scale(.985)}
 
     var best = [];
     var NN = m.normNames, n = NN.length;
+    var curSup = A.supplier();
+    var supNo = curSup && curSup.no ? String(curSup.no) : '';
     for (var i = 0; i < n; i++) {
       var s = NN[i];
       if (!s) continue;
@@ -580,6 +609,8 @@ button:active{transform:scale(.985)}
       }
       if (!ok) continue;
       score += Math.max(0, 6 - Math.min(6, s.length / 8));
+      // ترجيح المورد: أصناف المورد المختار تطلع الأول
+      if (supNo && String(m.suppliers[i] || '') === supNo) score += 8;
       if (best.length < limit) {
         best.push({ score: score, i: i });
         best.sort(function (a, b) { return b.score - a.score; });
@@ -830,6 +861,7 @@ button:active{transform:scale(.985)}
   };
 
   S.cfg = CFG;   // للضبط والاختبار
+  S.autoScan = false;   // المسح المباشر (باركود) — مقفول افتراضيًا
 
   var video = null, stream = null, track = null;
   var canvas = document.createElement('canvas');
@@ -1000,7 +1032,7 @@ button:active{transform:scale(.985)}
   };
 
   /* ---------------- تصوير صورة ثابتة / صورة من المعرض ---------------- */
-  var MAX_SIDE = 2600;
+  var MAX_SIDE = 4000;
 
   function toCanvas(src, w, h) {
     var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
@@ -1078,7 +1110,7 @@ button:active{transform:scale(.985)}
 
   function loop(ts) {
     if (!S.running) return;
-    if (!paused && ts > pauseUntil && ts - lastTick > CFG.tickMs) {
+    if (S.autoScan && !paused && ts > pauseUntil && ts - lastTick > CFG.tickMs) {
       lastTick = ts;
       tickCount++;
       fineTick = (tickCount % CFG.idleFineEvery === 0) || hasVisible();
@@ -1240,8 +1272,12 @@ button:active{transform:scale(.985)}
     chips: function () {
       var sup = A.supplier();
       var c = $('supplierChip');
-      if (sup && sup.no) { c.textContent = 'المورد ' + sup.no + (sup.name ? ' — ' + sup.name : ''); c.className = 'chip'; }
-      else { c.textContent = 'اختار المورد ▾'; c.className = 'chip warn'; }
+      if (sup && sup.no) {
+        var from = A.supplierFrom();
+        var tail = from === 'paper' ? ' — من الورقة' : (from === 'items' ? ' — من أصناف الورقة' : (sup.name ? ' — ' + sup.name : ''));
+        c.textContent = 'المورد ' + sup.no + tail;
+        c.className = 'chip';
+      } else { c.textContent = 'اختار المورد ▾'; c.className = 'chip warn'; }
 
       var inv = A.current();
       var ic = $('invoiceChip');
@@ -1344,7 +1380,7 @@ button:active{transform:scale(.985)}
     photoBusy = true;
     A.scan.pause();
     busy(true, label || 'بقرا الصورة…');
-    var addedKeys = {}, added = 0, ocrRes = null;
+    var addedKeys = {}, added = 0, ocrRes = null, nOcr = 0, supNote = '';
     try {
       await new Promise(function (r) { setTimeout(r, 60); });
       var canvas = await getCanvas();
@@ -1360,16 +1396,59 @@ button:active{transform:scale(.985)}
       if (A.master.loaded) {
         busy(true, 'بقرا نص الورقة…');
         try {
-          var text = await A.ocr.recognize(canvas, canvas.width, canvas.height);
+          var text = await A.ocr.recognize(canvas, canvas.width, canvas.height, function (step) { busy(true, step); });
+
+          // (أ) رقم المورد من الهيدر لو مطبوع — بنحطه قبل المطابقة عشان يرجّح أصناف المورد
+          var supHead = A.ocr.supplierFrom(text);
+          if (supHead) {
+            var curSup = A.supplier();
+            if (!curSup || !curSup.no) {
+              A.setSupplier(supHead, 'paper');
+              supNote = 'المورد ' + supHead.no + ' — من الورقة';
+            } else if (String(curSup.no) !== String(supHead.no)) {
+              supNote = '⚠ الورقة فيها مورد ' + supHead.no + ' — الشريط فيه ' + curSup.no;
+            } else if (A.supplierFrom() !== 'paper') {
+              A.setSupplier(supHead, 'paper');
+            }
+          }
+
           var parsed = A.ocr.parse(text);
+
+          // (ب) المورد من أصناف الورقة نفسها — وبيفحص كلام الهيدر كمان
+          var der = A.ocr.deriveSupplier(parsed.items);
+          if (der) {
+            var curSup2 = A.supplier();
+            if (!curSup2 || !curSup2.no) {
+              A.setSupplier(der, 'items');
+              supNote = 'المورد ' + der.no + ' — من أصناف الورقة';
+              parsed = A.ocr.parse(text);
+            } else if (String(curSup2.no) !== String(der.no)) {
+              if (A.supplierFrom() !== '') {
+                // الشريط متحدد أوتوماتيك من ورقة قديمة — بنمشي ورا أصناف الورقة الجديدة
+                A.setSupplier(der, 'items');
+                supNote = '⚠ الورقة دي مورد ' + der.no + ' — غيّرت المورد من ' + curSup2.no + ' لـ ' + der.no;
+                parsed = A.ocr.parse(text);
+              } else {
+                // المستخدم اختار المورد بنفسه — منغيّرش اختياره، بننبّه بس
+                supNote = '⚠ أصناف الورقة مورد ' + der.no + ' مش ' + curSup2.no + ' — الشريط زي ما هو';
+              }
+            }
+          }
+          A.ui.chips();
+
+          // قراية ضعيفة (أقل من ٤ أصناف) = كل حاجة محتاجة مراجعة، حتى لو الكود طابق
+          var weak = parsed.items.length < 4;
           for (var j = 0; j < parsed.items.length; j++) {
             var it = parsed.items[j];
             var k = 'm:' + A.norm(it.item.barcode || it.item.code);
             if (addedKeys[k]) continue;
-            // كود الصنف بالظبط = ثقة عالية؛ الباركود/الاسم = راجعني
-            A.addItemLine(it.item, 1, { review: it.via !== 'كود الصنف', how: 'ورقة: ' + it.via });
+            A.addItemLine(it.item, 1, {
+              review: weak || it.via !== 'كود الصنف',
+              how: 'ورقة: ' + it.via
+            });
             addedKeys[k] = 1;
             added++;
+            nOcr++;
           }
           ocrRes = parsed;
         } catch (e) {
@@ -1382,15 +1461,43 @@ button:active{transform:scale(.985)}
 
       if (!added) {
         A.showBurst(0);
-        A.toast('مفيش أصناف اتقرت — قرّب أو حسّن الإضاءة', 3400);
+        var cm0 = $('camMsg');
+        if (cm0) cm0.textContent = 'آخر قراية: صفر صنف — قرّب من الجدول وصوّر تاني';
+        if (ocrRes && ocrRes.unmatched.length) {
+          A.toast('مفيش ولا صنف اتطابق — ' + ocrRes.unmatched.length + ' رقم اتقرا ومش في الدليل. اختار اللي تعرفه', 4200);
+          A.sheets.unmatched(ocrRes.unmatched);
+        } else {
+          var reason = A.master.loaded
+            ? 'مفيش أرقام واضحة — قرّب من الجدول بحيث ياخد الشاشة كلها وصوّر تاني'
+            : 'دليل الأصناف مش محمّل — استورده من الإعدادات الأول';
+          A.toast(reason, 4200);
+        }
       } else {
         A.showBurst(added, 'أصناف');
-        A.toast('اتقرا ' + added + ' صنف' + (ocrRes && ocrRes.unmatched.length ? ' · ' + ocrRes.unmatched.length + ' رقم مش متطابق' : ''), 3000);
-        if (ocrRes && ocrRes.unmatched.length) {
-          var codeLike = ocrRes.unmatched.filter(function (n) { return String(n).length <= 9; });
-          if (codeLike.length) A.sheets.unmatched(ocrRes.unmatched);
-          else A.toast(ocrRes.unmatched.length + ' رقم طويل من الورقة مش في الدليل (اتجاهل)', 2600);
+
+        // الرسالة: كام سطر من كام — الجزئي مكسب مش فشل
+        var msg = '';
+        var codeLike = (ocrRes && ocrRes.unmatched || []).filter(function (n) { return String(n).length <= 9; });
+        var longOnly = (ocrRes && ocrRes.unmatched || []).filter(function (n) { return String(n).length > 9; });
+        if (nOcr && ocrRes && ocrRes.rows > 0) {
+          if (ocrRes.rowsMatched >= ocrRes.rows) msg = 'اتقرا الكل: ' + nOcr + ' صنف';
+          else msg = 'اتقرا ' + ocrRes.rowsMatched + ' من ' + ocrRes.rows + ' — كمّل الباقي بالإدخال بالكود';
+        } else if (nOcr) {
+          msg = 'اتقرا ' + nOcr + ' صنف';
         }
+        if (longOnly.length && !codeLike.length) msg += ' · ' + longOnly.length + ' رقم طويل اتجاهل';
+        if (supNote) msg += ' · ' + supNote;
+        A.toast(msg || ('اتقرا ' + added + ' صنف'), 4400);
+
+        // سطر ثابت تحت الكاميرا: العدد اللي اتقرا من الورقة
+        var cm = $('camMsg');
+        if (cm && ocrRes && ocrRes.rows > 0) {
+          cm.textContent = ocrRes.rowsMatched >= ocrRes.rows
+            ? 'آخر قراية: ' + ocrRes.rowsMatched + ' من ' + ocrRes.rows + ' ✓'
+            : 'آخر قراية: ' + ocrRes.rowsMatched + ' من ' + ocrRes.rows + ' — كمّل الباقي بالإدخال بالكود';
+        }
+
+        if (codeLike.length) A.sheets.unmatched(ocrRes.unmatched);
       }
     } catch (e) {
       busy(false);
@@ -1401,10 +1508,11 @@ button:active{transform:scale(.985)}
     }
   };
 
-  function pickFromGallery() {
+  function pickPhoto(useCamera) {
     var inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = 'image/*';
+    if (useCamera) inp.setAttribute('capture', 'environment');   // كاميرا الموبايل بدقة كاملة
     inp.style.display = 'none';
     document.body.appendChild(inp);
     inp.addEventListener('change', function () {
@@ -1415,22 +1523,49 @@ button:active{transform:scale(.985)}
     });
     inp.click();
   }
+  function pickFromGallery() { pickPhoto(false); }
 
   /* ---------------- أزرار ---------------- */
+  A.scanMode = 'photo';   // photo = تصوير وقراءة، live = مسح باركود مباشر
+
+  function setModeUI(live) {
+    var on = A.scan.running;
+    $('btnShot').hidden = !(on && !live);
+    $('camBox').classList.toggle('live', on);
+    $('camMsg').hidden = !on;
+    $('camMsg').textContent = live ? 'مسح مباشر — وجّه على الباركود' : 'صوّر الورقة كلها في الكادر';
+  }
+
   function bindBars() {
+    // الزرار الأساسي: تصوير بكاميرا الموبايل (دقة كاملة) وقراءة
+    $('btnCam').addEventListener('click', function () { pickPhoto(true); });
+
+    // المسح المباشر (باركود) — اختيار تحت
+    $('btnLive').addEventListener('click', async function () {
+      if (A.scan.running) {
+        A.scan.autoScan = false;
+        A.scan.stop();
+        setModeUI(false);
+        $('btnLive').textContent = 'مسح باركود مباشر';
+        return;
+      }
+      A.scanMode = 'live';
+      A.scan.autoScan = true;
+      var ok = await A.scan.start();
+      if (ok) {
+        setModeUI(true);
+        $('btnLive').textContent = 'إيقاف المسح المباشر';
+        if (A.scan.torchSupported) $('btnTorch').hidden = false;
+      } else {
+        A.scan.autoScan = false;
+        setModeUI(false);
+      }
+    });
+
     $('btnShot').addEventListener('click', function () {
       A.scanPhoto(function () { return A.scan.grabPhoto(); }, 'بصور وبقرا…');
     });
     $('btnPick').addEventListener('click', pickFromGallery);
-    $('btnCam').addEventListener('click', async function () {
-      var ok = await A.scan.start();
-      if (ok) {
-        $('camBox').classList.add('live');
-        $('camMsg').textContent = 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة';
-        if (A.scan.torchSupported) $('btnTorch').hidden = false;
-        if (!A.supplier()) A.toast('متنساش تختار المورد الأول', 2600);
-      }
-    });
     $('btnTorch').addEventListener('click', async function () {
       var on = await A.scan.toggleTorch();
       $('btnTorch').style.opacity = on ? '1' : '.5';
@@ -1455,7 +1590,9 @@ button:active{transform:scale(.985)}
     A.scan.onBurst = A.handleBurst;
     A.scan.onStatus = function (t) {
       var m = $('camMsg');
-      m.textContent = (t === 'شغالة') ? 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة' : t;
+      if (t === 'شغالة') {
+        m.textContent = A.scanMode === 'live' ? 'مسح مباشر — وجّه على الباركود' : 'صوّر الورقة كلها في الكادر';
+      } else { m.textContent = t; m.hidden = false; }
     };
     A.scan.attach($('video'));
     A.ui.render();
@@ -2421,33 +2558,105 @@ button:active{transform:scale(.985)}
     };
   }
 
-  // بيجهز الصورة: قص الورقة + تكبير + رمادي + تباين
-  O.prepare = function (src, sw, sh) {
-    var box = paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh };
-    var target = 2600;
-    var scale = Math.min(3, Math.max(1.4, target / box.w));
+  // بيدور على شريط الجدول جوه الورقة (أكتر حبر) — بيرجّع صفوف [y0,y1] على الصورة الأصلية
+  function inkBand(src, sw, sh, paper) {
+    var w = 240, h = Math.max(40, Math.round(sh * w / sw));
     var cv = document.createElement('canvas');
-    cv.width = Math.round(box.w * scale);
-    cv.height = Math.round(box.h * scale);
+    cv.width = w; cv.height = h;
+    var cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(src, 0, 0, sw, sh, 0, 0, w, h);
+    var d;
+    try { d = cx.getImageData(0, 0, w, h).data; } catch (e) { return null; }
+    var L = new Float32Array(w * h);
+    for (var i = 0, q = 0; q < L.length; i += 4, q++) L[q] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+
+    var py0 = Math.max(0, Math.round(paper.y / sh * h));
+    var py1 = Math.min(h - 1, Math.round((paper.y + paper.h) / sh * h));
+    var px0 = Math.max(0, Math.round(paper.x / sw * w));
+    var px1 = Math.min(w - 1, Math.round((paper.x + paper.w) / sw * w));
+
+    var sum = 0, n = 0, x, y;
+    for (y = py0; y <= py1; y++) for (x = px0; x <= px1; x++) { sum += L[y * w + x]; n++; }
+    var avg = n ? sum / n : 200;
+    var inkTh = avg * 0.72;
+
+    var rowInk = new Int32Array(h);
+    for (y = py0; y <= py1; y++) for (x = px0; x <= px1; x++) if (L[y * w + x] < inkTh) rowInk[y]++;
+
+    var sm = new Float32Array(h);
+    for (y = py0; y <= py1; y++) {
+      var a = 0, c = 0;
+      for (var k = -2; k <= 2; k++) { var yy = y + k; if (yy >= py0 && yy <= py1) { a += rowInk[yy]; c++; } }
+      sm[y] = c ? a / c : 0;
+    }
+    var peak = py0;
+    for (y = py0; y <= py1; y++) if (sm[y] > sm[peak]) peak = y;
+    if (sm[peak] <= 0) return null;
+    var lim = Math.max(2, sm[peak] * 0.15);
+    var bs = peak, be = peak;
+    while (bs > py0 && sm[bs - 1] > lim) bs--;
+    while (be < py1 && sm[be + 1] > lim) be++;
+    if (be - bs < (py1 - py0) * 0.08) {
+      var ex = Math.round((py1 - py0) * 0.05);
+      bs = Math.max(py0, bs - ex); be = Math.min(py1, be + ex);
+    }
+    var ky = sh / h;
+    return { y0: Math.max(0, Math.round(bs * ky) - 6), y1: Math.min(sh, Math.round(be * ky) + 6) };
+  }
+
+  // بيجهز الصورة: قص الورقة + تكبير + رمادي + تباين
+  O.prepare = function (src, sw, sh, forceFull, noContrast) {
+    var box = forceFull ? { x: 0, y: 0, w: sw, h: sh } : (paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh });
+    var scale;
+    if (forceFull) {
+      scale = box.w < 1600 ? Math.min(2, 1600 / box.w) : 1;
+    } else {
+      scale = Math.min(3, Math.max(1.4, 2600 / box.w));
+    }
+    var px = box.w * box.h * scale * scale;
+    if (px > 16e6) scale = Math.sqrt(16e6 / (box.w * box.h));
+    O.lastBox = box; O.lastScale = scale; O.lastSh = sh;
+    var cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(box.w * scale));
+    cv.height = Math.max(1, Math.round(box.h * scale));
     var cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, cv.width, cv.height);
     var d = cx.getImageData(0, 0, cv.width, cv.height);
     var a = d.data;
     for (var i = 0; i < a.length; i += 4) {
       var g = a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
-      g = Math.min(255, Math.max(0, (g - 128) * 1.5 + 128));
+      if (!noContrast) g = Math.min(255, Math.max(0, (g - 128) * 1.5 + 128));
       a[i] = a[i + 1] = a[i + 2] = g;
     }
     cx.putImageData(d, 0, 0);
     return cv;
   };
 
-  O.recognize = async function (src, sw, sh) {
+  // بيقرا النص: قص الورقة الأول، ولو مطلعش ولا صنف بيجرب الصورة كاملة
+  O.recognize = async function (src, sw, sh, onStep) {
     var w = await O.init();
-    var cv = O.prepare(src, sw, sh);
+    if (onStep) onStep('بقرا الورقة…');
+    var cv = O.prepare(src, sw, sh, false, false);
+    var boxMain = O.lastBox, scaleMain = O.lastScale;
     var res = await w.recognize(cv);
-    O.lastText = (res && res.data && res.data.text) || '';
-    return O.lastText;
+    var text = (res && res.data && res.data.text) || '';
+    O.lastLines = linesFrom(res, boxMain, scaleMain);
+    O.lastPaper = boxMain;
+    var score = O.parse(text).items.length;
+
+    if (score === 0) {
+      if (onStep) onStep('بحاول تاني على الصورة كاملة…');
+      var cv2 = O.prepare(src, sw, sh, true, true);
+      var res2 = await w.recognize(cv2);
+      var text2 = (res2 && res2.data && res2.data.text) || '';
+      if (O.parse(text2).items.length >= score) {
+        text = text + '\n' + text2;
+        O.lastLines = (O.lastLines || []).concat(linesFrom(res2, O.lastBox, O.lastScale));
+      }
+    }
+    O.lastText = text;
+    O.lastScore = O.parse(text).items.length;
+    return text;
   };
 
   /* ---------- استخراج الأرقام وترتيبها ---------- */
@@ -2458,9 +2667,18 @@ button:active{transform:scale(.985)}
     return t;
   }
 
-  O.candidates = function (text) {
-    var t = joinDigits(text);
+  function numsOf(line) {
+    var t = joinDigits(line);
     var raw = t.match(/\d{6,16}/g) || [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (A.norm(raw[i]).length >= 6) out.push(raw[i]);
+    }
+    return out;
+  }
+
+  O.candidates = function (text) {
+    var raw = numsOf(text);
     var seen = {}, out = [];
     for (var i = 0; i < raw.length; i++) {
       var v = A.norm(raw[i]);
@@ -2472,20 +2690,159 @@ button:active{transform:scale(.985)}
     return out;
   };
 
-  // بيرجّع {items:[{item, via, num}], unmatched:[num]}
-  O.parse = function (text) {
-    var nums = O.candidates(text);
-    var items = [], unmatched = [], keys = {};
-    for (var i = 0; i < nums.length; i++) {
-      var hit = A.match(nums[i]);   // كود الصنف -> الاسم -> الباركود
-      if (hit) {
-        var k = A.norm(hit.item.barcode || hit.item.code || hit.item.name);
-        if (!keys[k]) { keys[k] = 1; items.push({ item: hit.item, via: hit.how, num: nums[i] }); }
-      } else {
-        unmatched.push(nums[i]);
+  /* ---------- رقم المورد من هيدر الورقة ---------- */
+  var SUP_LABEL = /(المورد|مورد|supplier|vendor|supp)/i;
+  var DOC_LABEL = /(المستند|مستند|document|invoice|فاتوره|فاتورة|\bdate\b|تاريخ|هاتف|phone|tel)/i;
+
+  function normDigits(s) {
+    return String(s || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
+  }
+
+  // سطور الصورة بإحداثياتها الحقيقية (لو Tesseract رجّع bbox)
+  function linesFrom(res, box, scale) {
+    var arr = (res && res.data && res.data.lines) || [];
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var L = arr[i], t = String(L.text || '').replace(/\s+/g, ' ').trim();
+      if (!t || !L.bbox) continue;
+      out.push({ t: t, y0: box.y + (L.bbox.y0 / scale), y1: box.y + (L.bbox.y1 / scale) });
+    }
+    return out;
+  }
+
+  // رقم لوحده على السطر (مش جزء من كسر عشري ولا سطر مليان أرقام)
+  function soleNumber(line) {
+    var t = normDigits(line);
+    var m = t.match(/\d+/g);
+    if (!m || m.length !== 1) return null;
+    var n = m[0];
+    if (n.length < 3 || n.length > 6) return null;
+    var at = t.indexOf(n);
+    if (at > 0 && /[.,]/.test(t.charAt(at - 1))) return null;
+    return n;
+  }
+
+  // بيرجع {no, name} لو رقم المورد مطبوع ومقروء، وإلا null
+  O.supplierFrom = function (text) {
+    if (!A.master || !A.master.loaded) return null;
+    var lines = (O.lastLines && O.lastLines.length)
+      ? O.lastLines
+      : String(text || '').split(/\r?\n/).map(function (t) { return { t: t, y0: null, y1: null }; });
+    var i, j, s;
+
+    // (١) كلمة المورد + الرقم في نفس السطر
+    for (i = 0; i < lines.length; i++) {
+      var ln = lines[i].t;
+      if (!SUP_LABEL.test(ln)) continue;
+      var parts = joinDigits(ln).split(/\D+/);
+      for (j = 0; j < parts.length; j++) {
+        if (parts[j].length >= 1 && parts[j].length <= 7) { s = A.findSupplier(parts[j]); if (s) return s; }
       }
     }
-    return { items: items, unmatched: unmatched, numbers: nums };
+
+    // (٢) كلمة المورد لوحدها والرقم في السطر اللي بعدها
+    for (i = 0; i < lines.length - 1; i++) {
+      if (!SUP_LABEL.test(lines[i].t) || /\d/.test(lines[i].t)) continue;
+      var nx = joinDigits(lines[i + 1].t).split(/\D+/);
+      for (j = 0; j < nx.length; j++) {
+        if (nx[j].length >= 1 && nx[j].length <= 7) { s = A.findSupplier(nx[j]); if (s) return s; }
+      }
+    }
+
+    // (٣) رقم لوحده في أول الورقة (الهيدر) وموجود في قائمة الموردين.
+    // شرط صارم جدًا: أول ١٠٪ من الورقة، سطر فيه حروف ورقم واحد بس (٤-٦ أرقام)، مش تاريخ ولا رقم مستند ولا كسر عشري.
+    var paper = O.lastPaper;
+    if (!paper || lines.length === 0 || lines[0].y0 === null) return null;
+    var bandEnd = paper.y + paper.h * 0.10;
+    for (i = 0; i < lines.length; i++) {
+      var L = lines[i];
+      if (L.y0 < paper.y - paper.h * 0.02 || L.y0 > bandEnd) continue;
+      if (/\d{4}\s*[\/\-.]\s*\d{1,2}/.test(L.t)) continue;
+      if (DOC_LABEL.test(L.t)) continue;
+      var n = soleNumber(L.t);
+      if (!n || n.length < 4) continue;
+      // لازم السطر فيه حروف (يعني سطر وصف مش رقم في عمود لوحده زي 850)
+      if ((L.t.match(/[A-Za-z\u0621-\u064A]/g) || []).length < 2) continue;
+      s = A.findSupplier(n);
+      if (s) return s;
+    }
+    return null;
+  };
+
+  // لو الورقة مفيهاش رقم مورد مطبوع: نستنتجه من أصنافها نفسها
+  O.deriveSupplier = function (items) {
+    if (!items || items.length < 2) return null;
+    var counts = {}, best = '', bestN = 0, total = 0;
+    for (var i = 0; i < items.length; i++) {
+      var s = String((items[i] && items[i].item && items[i].item.supplier) || '');
+      if (!s) continue;
+      total++;
+      counts[s] = (counts[s] || 0) + 1;
+      if (counts[s] > bestN) { bestN = counts[s]; best = s; }
+    }
+    if (!best || total < 2 || bestN / total < 0.75) return null;
+    var f = A.findSupplier(best);
+    return f ? f : { no: best, name: '' };
+  };
+
+  // مطابقة بالاسم من سطر مقروء (حروف عربي) — بتتطلب تطابق قوي عشان ميحصلش غلط
+  function nameHit(line) {
+    var q = String(line || '');
+    if (!/[\u0621-\u064A]/.test(q)) return null;
+    var nq = A.normAr(q).replace(/ /g, '');
+    if (nq.length < 6) return null;
+    var res = A.searchByName(q, 3);
+    if (!res.length) return null;
+    var nm = A.normAr(res[0].name).replace(/ /g, '');
+    if (!nm) return null;
+    if (nm.indexOf(nq) < 0 && nq.indexOf(nm) < 0) return null;
+    if (nm.length > nq.length * 2.2) return null;
+    return res[0];
+  }
+
+  // بيرجع {items:[{item, via, num}], unmatched:[num], numbers:[...], rows, rowsMatched}
+  // rows = عدد سطور الورقة اللي فيها أرقام/أسماء، rowsMatched = اللي منها اتطابق
+  O.parse = function (text) {
+    var lines = String(text || '').split(/\r?\n/);
+    var items = [], unmatched = [], numbers = [], keys = {}, seenNum = {};
+    var rows = 0, rowsMatched = 0;
+
+    for (var li = 0; li < lines.length; li++) {
+      var nums = numsOf(lines[li]);
+      var rowHit = false, i, hit;
+
+      for (i = 0; i < nums.length; i++) {
+        var nv = A.norm(nums[i]);
+        if (!nv || nv.length < 6) continue;
+        var isNew = !seenNum[nv];
+        if (isNew) { seenNum[nv] = 1; numbers.push(nums[i]); }
+        hit = A.match(nums[i]);   // كود الصنف -> الاسم -> الباركود
+        if (hit) {
+          rowHit = true;
+          var k = 'm:' + A.norm(hit.item.barcode || hit.item.code || hit.item.name);
+          if (!keys[k]) { keys[k] = 1; items.push({ item: hit.item, via: hit.how, num: nums[i] }); }
+        } else if (isNew) {
+          unmatched.push(nums[i]);
+        }
+      }
+
+      if (nums.length) rows++;
+
+      // مطابقة بالاسم لو السطر فيه حروف ومفيش رقم طابق
+      if (!rowHit) {
+        var nm = nameHit(lines[li]);
+        if (nm) {
+          rowHit = true;
+          var k2 = 'm:' + A.norm(nm.barcode || nm.code || nm.name);
+          if (!keys[k2]) { keys[k2] = 1; items.push({ item: nm, via: 'اسم الصنف', num: '' }); }
+        }
+        if (!nums.length && nm) rows++;
+      }
+
+      if (rowHit) rowsMatched++;
+    }
+
+    return { items: items, unmatched: unmatched, numbers: numbers, rows: rows, rowsMatched: rowsMatched };
   };
 
   O.busy = function () { return !!O.worker; };
