@@ -92,6 +92,7 @@ button:active{transform:scale(.985)}
 .row-price{font-size:11.5px;color:#475569;margin-top:2px;font-variant-numeric:tabular-nums}
 .row-price .mism{color:var(--warn);font-weight:700}
 .row-price .dupm{color:var(--dupfg);font-weight:800}
+.row-price .revm{color:#a16207;font-weight:800}
 .qty{display:flex;align-items:center;background:#f1f5fb;border-radius:12px;overflow:hidden;flex:0 0 auto;direction:ltr}
 .qty button{width:42px;height:46px;font-size:23px;font-weight:700;color:var(--accent-dk);background:#e8effb}
 .qty button:active{background:#d7e3f8}
@@ -244,8 +245,8 @@ button:active{transform:scale(.985)}
   <button id="btnCam" class="cam-btn">تشغيل الكاميرا</button>
   <button id="btnTorch" class="torch-btn" hidden>💡</button>
   <div class="cam-tools">
-    <button id="btnShot" class="tool" hidden>📷 تصوير</button>
-    <button id="btnPick" class="tool">🖼 من المعرض</button>
+    <button id="btnShot" class="tool">تصوير</button>
+    <button id="btnPick" class="tool">من المعرض</button>
   </div>
   <div class="cam-busy" id="camBusy" hidden>
     <div class="spin"></div>
@@ -521,17 +522,22 @@ button:active{transform:scale(.985)}
     return v[0];
   }
 
+  // ترتيب المطابقة المعتمد: (١) كود الصنف (٢) اسم الصنف (٣) الباركود
   A.match = function (raw) {
     var m = A.master;
     var n = A.norm(raw);
     if (!n) return null;
     if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
-    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
-    if (n.length > 7) {
-      var short = n.slice(0, -1);
-      if (m.byCode.has(short)) return { item: A.itemAt(pickIdx(m.byCode.get(short))), how: 'كود الصنف' };
-      if (m.byBarcode.has(short)) return { item: A.itemAt(pickIdx(m.byBarcode.get(short))), how: 'الباركود' };
+    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1)))), how: 'كود الصنف' };
+
+    // الاسم: بنجربها بس لما النص فيه حروف (مش رقم)
+    if (/[^\d\s]/.test(String(raw)) && m.loaded) {
+      var byName = A.searchByName(raw, 1);
+      if (byName.length) return { item: byName[0], how: 'اسم الصنف' };
     }
+
+    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
+    if (n.length > 7 && m.byBarcode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byBarcode.get(n.slice(0, -1)))), how: 'الباركود' };
     return null;
   };
 
@@ -635,14 +641,16 @@ button:active{transform:scale(.985)}
   };
 
   // إضافة سطر جديد لصنف اتختار من البحث بالاسم/الكود
-  A.addItemLine = function (item, qty) {
+  A.addItemLine = function (item, qty, opts) {
+    opts = opts || {};
     var line = {
       id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       raw: item.barcode || item.code || item.name,
-      qty: qty || 1, scans: 1, matched: true, how: 'اختيار يدوي',
+      qty: qty || 1, scans: 1, matched: true, how: opts.how || 'اختيار يدوي',
       name: item.name, barcode: item.barcode, code: item.code,
       unit: item.unit, supplier: item.supplier,
-      cost: item.cost, price: item.price
+      cost: item.cost, price: item.price,
+      review: !!opts.review
     };
     A.lines().unshift(line);
     A.saveState();
@@ -737,7 +745,7 @@ button:active{transform:scale(.985)}
 
   A.totals = function (lines) {
     lines = lines || A.lines();
-    var q = 0, u = 0, m = 0, val = 0, dup = 0;
+    var q = 0, u = 0, m = 0, val = 0, dup = 0, rev = 0;
     var dm = A.duplicateMap(lines);
     for (var i = 0; i < lines.length; i++) {
       var L = lines[i];
@@ -747,9 +755,10 @@ button:active{transform:scale(.985)}
         if (A.isMismatch(L)) m++;
         if (isFinite(L.cost)) val += L.cost * L.qty;
       }
+      if (L.review) rev++;
       if ((dm.get(A.lineKey(L)) || 0) > 1) dup++;
     }
-    return { qty: q, lines: lines.length, unmatched: u, mismatch: m, value: val, dup: dup };
+    return { qty: q, lines: lines.length, unmatched: u, mismatch: m, value: val, dup: dup, review: rev };
   };
 
   /* ================= IndexedDB ================= */
@@ -1171,6 +1180,7 @@ button:active{transform:scale(.985)}
           if (isFinite(L.cost)) bits.push('تكلفة ' + A.fmt(L.cost));
           if (isFinite(L.price)) bits.push('بيع ' + A.fmt(L.price));
         }
+        if (L.review) bits.push('<span class="revm">راجعني</span>');
         if (dupN > 1) bits.push('<span class="dupm">متكرر (' + dupN + ')</span>');
         if (mism) bits.push('<span class="mism">مورد مختلف: ' + A.esc(L.supplier) + '</span>');
         var extra = bits.length ? '<div class="row-price">' + bits.join(' · ') + '</div>' : '';
@@ -1202,6 +1212,7 @@ button:active{transform:scale(.985)}
       var bits = [];
       if (t.unmatched) bits.push(t.unmatched + ' غير متطابق');
       if (t.mismatch) bits.push(t.mismatch + ' مورد مختلف');
+      if (t.review) bits.push(t.review + ' راجعني');
       if (t.dup) bits.push(t.dup + ' متكرر');
       if (bits.length) { bad.hidden = false; bad.textContent = '⚠ ' + bits.join(' · '); }
       else bad.hidden = true;
@@ -1264,11 +1275,12 @@ button:active{transform:scale(.985)}
 
   /* ---------------- المسح ---------------- */
   var burstTimer = 0;
-  A.showBurst = function (n) {
+  A.showBurst = function (n, unit) {
     var b = $('camBurst');
     if (!b) return;
     b.hidden = false;
-    b.textContent = n > 1 ? ('✓ اتقرا ' + n + ' باركودات') : (n === 1 ? '✓ باركود واحد' : 'مفيش باركود');
+    var u = unit || 'باركودات';
+    b.textContent = n > 1 ? ('✓ اتقرا ' + n + ' ' + u) : (n === 1 ? '✓ واحد' : 'مفيش حاجة اتقرت');
     clearTimeout(burstTimer);
     burstTimer = setTimeout(function () { b.hidden = true; }, 2600);
   };
@@ -1332,16 +1344,53 @@ button:active{transform:scale(.985)}
     photoBusy = true;
     A.scan.pause();
     busy(true, label || 'بقرا الصورة…');
+    var addedKeys = {}, added = 0, ocrRes = null;
     try {
       await new Promise(function (r) { setTimeout(r, 60); });
       var canvas = await getCanvas();
-      var texts = A.scan.scanCanvas(canvas);
+
+      // (١) باركودات مصوّرة في الصورة
+      var texts = A.scan.scanCanvas(canvas) || [];
+      for (var i = 0; i < texts.length; i++) {
+        var res = A.addScan(texts[i]);
+        if (res.added) { added++; addedKeys[A.lineKey(res.line)] = 1; }
+      }
+
+      // (٢) OCR للورقة المطبوعة
+      if (A.master.loaded) {
+        busy(true, 'بقرا نص الورقة…');
+        try {
+          var text = await A.ocr.recognize(canvas, canvas.width, canvas.height);
+          var parsed = A.ocr.parse(text);
+          for (var j = 0; j < parsed.items.length; j++) {
+            var it = parsed.items[j];
+            var k = 'm:' + A.norm(it.item.barcode || it.item.code);
+            if (addedKeys[k]) continue;
+            // كود الصنف بالظبط = ثقة عالية؛ الباركود/الاسم = راجعني
+            A.addItemLine(it.item, 1, { review: it.via !== 'كود الصنف', how: 'ورقة: ' + it.via });
+            addedKeys[k] = 1;
+            added++;
+          }
+          ocrRes = parsed;
+        } catch (e) {
+          A.toast('تعذّر قراءة النص: ' + (e && e.message ? e.message : 'خطأ'), 3600);
+        }
+      }
+
       busy(false);
-      if (!texts || !texts.length) {
+      A.ui.render();
+
+      if (!added) {
         A.showBurst(0);
-        A.toast('مفيش باركود واضح — قرّب أو حسّن الإضاءة', 3400);
+        A.toast('مفيش أصناف اتقرت — قرّب أو حسّن الإضاءة', 3400);
       } else {
-        A.handleBurst(texts);
+        A.showBurst(added, 'أصناف');
+        A.toast('اتقرا ' + added + ' صنف' + (ocrRes && ocrRes.unmatched.length ? ' · ' + ocrRes.unmatched.length + ' رقم مش متطابق' : ''), 3000);
+        if (ocrRes && ocrRes.unmatched.length) {
+          var codeLike = ocrRes.unmatched.filter(function (n) { return String(n).length <= 9; });
+          if (codeLike.length) A.sheets.unmatched(ocrRes.unmatched);
+          else A.toast(ocrRes.unmatched.length + ' رقم طويل من الورقة مش في الدليل (اتجاهل)', 2600);
+        }
       }
     } catch (e) {
       busy(false);
@@ -1379,7 +1428,6 @@ button:active{transform:scale(.985)}
         $('camBox').classList.add('live');
         $('camMsg').textContent = 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة';
         if (A.scan.torchSupported) $('btnTorch').hidden = false;
-        $('btnShot').hidden = false;
         if (!A.supplier()) A.toast('متنساش تختار المورد الأول', 2600);
       }
     });
@@ -1504,7 +1552,7 @@ button:active{transform:scale(.985)}
             }).join('');
             listEl.querySelectorAll('.pick').forEach(function (el, i) {
               el.addEventListener('click', function () {
-                A.addItemLine(res[i]);
+                A.addItemLine(res[i], 1, { review: true });
                 A.ui.render();
                 A.toast('اتضاف: ' + res[i].name, 1800);
                 q.value = '';
@@ -1976,6 +2024,94 @@ button:active{transform:scale(.985)}
     });
   };
 
+
+  /* ---------- أرقام اتقرت من الورقة ومش متطابقة ---------- */
+  A.sheets.pickItem = function (title, onPick) {
+    A.openSheet('<button class="sheet-x" data-x="close">✕</button>'
+      + '<h2>' + A.esc(title) + '</h2>'
+      + '<input class="search-in" id="pkQ" placeholder="ابحث بالاسم أو الكود…" autocomplete="off">'
+      + '<div class="list-pick" id="pkList" style="margin-top:10px"></div>', function (root) {
+      var q = root.querySelector('#pkQ'), listEl = root.querySelector('#pkList'), timer = 0;
+      function show(res) {
+        if (!res.length) { listEl.innerHTML = '<div class="sheet-sub">مفيش نتائج</div>'; return; }
+        listEl.innerHTML = res.map(function (it, i) {
+          return '<button class="pick" data-i="' + i + '"><div class="pick-main">'
+            + '<div class="pick-name">' + A.esc(it.name) + '</div>'
+            + '<div class="pick-meta"><span class="num">' + A.esc(it.barcode || '—') + '</span> · <span class="num">' + A.esc(it.code || '—') + '</span></div>'
+            + '</div></button>';
+        }).join('');
+        listEl.querySelectorAll('.pick').forEach(function (el, i) {
+          el.addEventListener('click', function () { onPick(res[i]); });
+        });
+      }
+      q.addEventListener('input', function () {
+        clearTimeout(timer);
+        var v = q.value.trim();
+        if (v.length < 2) { listEl.innerHTML = ''; return; }
+        timer = setTimeout(function () {
+          var res = /^[0-9]+$/.test(v) ? (function () {
+            var m = A.match(v); return (m ? [m.item] : []).concat(A.searchByName(v, 5)).slice(0, 6);
+          })() : A.searchByName(v, 6);
+          show(res);
+        }, 200);
+      });
+      root.addEventListener('click', function (ev) {
+        var x = ev.target.closest('[data-x]');
+        if (x && x.getAttribute('data-x') === 'close') A.closeSheet();
+      });
+      setTimeout(function () { q.focus(); }, 120);
+    });
+  };
+
+  A.sheets.unmatched = function (nums) {
+    var codeLike = [], longs = [];
+    for (var i = 0; i < nums.length; i++) {
+      (String(nums[i]).length <= 9 ? codeLike : longs).push(nums[i]);
+    }
+
+    function row(n, i, arr) {
+      return '<div class="pick"><div class="pick-main"><div class="pick-name"><span class="num">' + A.esc(n) + '</span></div></div>'
+        + '<button class="pick-act" data-i="' + i + '" data-arr="' + arr + '">اختار صنف</button></div>';
+    }
+
+    var html = '<button class="sheet-x" data-x="close">✕</button>'
+      + '<h2>أرقام من الورقة مش في الدليل (' + nums.length + ')</h2>'
+      + '<div class="sheet-sub">الأصناف اللي اتطابقت اتضافت خلاص. دي أرقام اتقرت ومش موجودة في الدليل — اختار الصنف لو تعرفه، أو تجاهلها.</div>';
+
+    if (codeLike.length) {
+      html += '<div class="sheet-sub" style="font-weight:700;color:#0f172a">أرقام شكلها كود صنف (' + codeLike.length + ')</div>'
+        + '<div class="list-pick">' + codeLike.map(function (n, i) { return row(n, i, 'c'); }).join('') + '</div>';
+    }
+    if (longs.length) {
+      html += '<details style="margin-top:12px"><summary style="font-size:13px;color:#64748b;padding:6px 0">'
+        + 'أرقام طويلة (باركود مطبوع غالبًا اتقرا غلط) — ' + longs.length + '</summary>'
+        + '<div class="list-pick" style="margin-top:8px">' + longs.map(function (n, i) { return row(n, i, 'l'); }).join('') + '</div></details>';
+    }
+
+    html += '<div style="display:flex;gap:8px;margin-top:14px">'
+      + '<button class="btn ghost" data-x="close">تجاهل الكل</button>'
+      + '<button class="btn primary" data-x="close">تمام</button></div>';
+
+    A.openSheet(html, function (root) {
+      root.querySelectorAll('[data-arr]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var arr = b.getAttribute('data-arr') === 'c' ? codeLike : longs;
+          var n = arr[+b.getAttribute('data-i')];
+          A.sheets.pickItem('الرقم: ' + n, function (item) {
+            A.addItemLine(item, 1, { review: true, how: 'من رقم غير متطابق' });
+            A.ui.render();
+            A.closeSheet();
+            A.toast('اتضاف: ' + item.name, 1800);
+          });
+        });
+      });
+      root.addEventListener('click', function (ev) {
+        var x = ev.target.closest('[data-x]');
+        if (x && x.getAttribute('data-x') === 'close') A.closeSheet();
+      });
+    });
+  };
+
 })();
 </script>
 <script>/* app.export.js — تصدير CSV و XLSX (فاتورة واحدة أو كل الفواتير) */
@@ -2209,6 +2345,154 @@ button:active{transform:scale(.985)}
   };
 
   A.__exportTest = { buildCSV: buildCSV, buildXLSX: buildXLSX, rowsFor: rowsFor, zipStore: zipStore };
+
+})();
+</script>
+<script>/* app.ocr.js — قراءة ورقة مطبوعة (OCR) واستخراج أكواد/باركودات الأصناف */
+(function () {
+  'use strict';
+  var A = window.A;
+
+  var O = A.ocr = {
+    worker: null,
+    loading: null,
+    onProgress: null,
+    lastText: ''
+  };
+
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      if (document.querySelector('script[data-tess]')) return res();
+      var s = document.createElement('script');
+      s.src = src;
+      s.setAttribute('data-tess', '1');
+      s.onload = function () { res(); };
+      s.onerror = function () { rej(new Error('ملفات OCR مش موجودة جنب index.html')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  O.init = function () {
+    if (O.worker) return Promise.resolve(O.worker);
+    if (O.loading) return O.loading;
+    O.loading = loadScript('tesseract.min.js').then(function () {
+      if (typeof Tesseract === 'undefined') throw new Error('مكتبة OCR مش محمّلة');
+      var base = './';
+      return Tesseract.createWorker('eng', 1, {
+        workerPath: base + 'worker.min.js',
+        corePath: base,
+        langPath: base,
+        cacheMethod: 'none',
+        logger: function (m) { if (O.onProgress) O.onProgress(m); }
+      });
+    }).then(function (w) {
+      return w.setParameters({ tessedit_pageseg_mode: '4' }).then(function () {
+        O.worker = w;
+        return w;
+      });
+    });
+    return O.loading;
+  };
+
+  /* ---------- قص الورقة من الصورة ---------- */
+  function paperBox(src, sw, sh) {
+    var w = 240, h = Math.max(40, Math.round(sh * w / sw));
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    var cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(src, 0, 0, sw, sh, 0, 0, w, h);
+    var d;
+    try { d = cx.getImageData(0, 0, w, h).data; } catch (e) { return null; }
+    function bright(x, y) {
+      var i = (y * w + x) * 4;
+      return (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) > 150;
+    }
+    var rows = [], cols = [], x, y, n;
+    for (y = 0; y < h; y++) { n = 0; for (x = 0; x < w; x++) if (bright(x, y)) n++; if (n > w * 0.45) rows.push(y); }
+    for (x = 0; x < w; x++) { n = 0; for (y = 0; y < h; y++) if (bright(x, y)) n++; if (n > h * 0.35) cols.push(x); }
+    if (rows.length < h * 0.15 || cols.length < w * 0.15) return null;
+    var y0 = rows[0], y1 = rows[rows.length - 1], x0 = cols[0], x1 = cols[cols.length - 1];
+    var kx = sw / w, ky = sh / h;
+    return {
+      x: Math.max(0, Math.round(x0 * kx) - 4),
+      y: Math.max(0, Math.round(y0 * ky) - 4),
+      w: Math.min(sw, Math.round((x1 - x0) * kx) + 8),
+      h: Math.min(sh, Math.round((y1 - y0) * ky) + 8)
+    };
+  }
+
+  // بيجهز الصورة: قص الورقة + تكبير + رمادي + تباين
+  O.prepare = function (src, sw, sh) {
+    var box = paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh };
+    var target = 2600;
+    var scale = Math.min(3, Math.max(1.4, target / box.w));
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(box.w * scale);
+    cv.height = Math.round(box.h * scale);
+    var cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, cv.width, cv.height);
+    var d = cx.getImageData(0, 0, cv.width, cv.height);
+    var a = d.data;
+    for (var i = 0; i < a.length; i += 4) {
+      var g = a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
+      g = Math.min(255, Math.max(0, (g - 128) * 1.5 + 128));
+      a[i] = a[i + 1] = a[i + 2] = g;
+    }
+    cx.putImageData(d, 0, 0);
+    return cv;
+  };
+
+  O.recognize = async function (src, sw, sh) {
+    var w = await O.init();
+    var cv = O.prepare(src, sw, sh);
+    var res = await w.recognize(cv);
+    O.lastText = (res && res.data && res.data.text) || '';
+    return O.lastText;
+  };
+
+  /* ---------- استخراج الأرقام وترتيبها ---------- */
+  // بيلزق الأرقام المقطوعة بمسافات: "2010 0800 00287" -> "2010080000287"
+  function joinDigits(text) {
+    var t = String(text || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
+    for (var i = 0; i < 4; i++) t = t.replace(/(\d)[ \u00A0|.\-_]+(?=\d)/g, '$1');
+    return t;
+  }
+
+  O.candidates = function (text) {
+    var t = joinDigits(text);
+    var raw = t.match(/\d{6,16}/g) || [];
+    var seen = {}, out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var v = A.norm(raw[i]);
+      if (!v || v.length < 6) continue;
+      if (seen[v]) continue;
+      seen[v] = 1;
+      out.push(raw[i]);
+    }
+    return out;
+  };
+
+  // بيرجّع {items:[{item, via, num}], unmatched:[num]}
+  O.parse = function (text) {
+    var nums = O.candidates(text);
+    var items = [], unmatched = [], keys = {};
+    for (var i = 0; i < nums.length; i++) {
+      var hit = A.match(nums[i]);   // كود الصنف -> الاسم -> الباركود
+      if (hit) {
+        var k = A.norm(hit.item.barcode || hit.item.code || hit.item.name);
+        if (!keys[k]) { keys[k] = 1; items.push({ item: hit.item, via: hit.how, num: nums[i] }); }
+      } else {
+        unmatched.push(nums[i]);
+      }
+    }
+    return { items: items, unmatched: unmatched, numbers: nums };
+  };
+
+  O.busy = function () { return !!O.worker; };
+  O.dispose = function () {
+    if (O.worker && O.worker.terminate) { try { O.worker.terminate(); } catch (e) {} }
+    O.worker = null; O.loading = null;
+  };
 
 })();
 </script>
