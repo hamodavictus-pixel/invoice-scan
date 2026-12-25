@@ -1,5 +1,5 @@
 // غيّر رقم النسخة مع كل تحديث للملفات
-var CACHE = 'invoice-scan-v1';
+var CACHE = 'invoice-scan-v2';   // v2: إصلاح المطابقة + الشكل الجديد + الأيقونة
 var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'tesseract.min.js', 'worker.min.js', 'eng.traineddata.gz',
   'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js'];
