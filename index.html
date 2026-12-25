@@ -55,8 +55,14 @@ button:active{transform:scale(.985)}
 /* ---------- camera ---------- */
 .cam{position:relative;background:#0b1220;flex:0 0 32vh;overflow:hidden;margin:8px 10px 0;border-radius:18px}
 .cam video{width:100%;height:100%;object-fit:cover;display:block;background:#0b1220}
-.cam-band{position:absolute;left:5%;right:5%;top:27%;height:46%;border:2px dashed rgba(96,165,250,.9);
-  border-radius:12px;pointer-events:none}
+.cam-guide{position:absolute;left:4%;right:4%;top:6%;bottom:16%;pointer-events:none}
+.cam-guide i{position:absolute;width:26px;height:26px;border:3px solid rgba(96,165,250,.95);border-radius:4px}
+.cam-guide .c1{top:0;right:0;border-left:0;border-bottom:0}
+.cam-guide .c2{top:0;left:0;border-right:0;border-bottom:0}
+.cam-guide .c3{bottom:0;right:0;border-left:0;border-top:0}
+.cam-guide .c4{bottom:0;left:0;border-right:0;border-top:0}
+.cam-burst{position:absolute;top:8px;right:8px;background:rgba(22,163,74,.95);color:#fff;font-size:13px;
+  font-weight:800;padding:7px 12px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 .cam-msg{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#e2e8f0;font-size:13px;
   text-shadow:0 1px 4px #000;pointer-events:none}
 .cam-btn{position:absolute;inset:auto 0 50% 0;margin:auto;width:190px;height:56px;border-radius:999px;
@@ -220,8 +226,9 @@ button:active{transform:scale(.985)}
 
 <section class="cam" id="camBox">
   <video id="video" playsinline muted autoplay></video>
-  <div class="cam-band"></div>
-  <div class="cam-msg" id="camMsg">وجّه الكاميرا على الباركود</div>
+  <div class="cam-guide"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i></div>
+  <div class="cam-burst" id="camBurst" hidden></div>
+  <div class="cam-msg" id="camMsg">صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة</div>
   <button id="btnCam" class="cam-btn">تشغيل الكاميرا</button>
   <button id="btnTorch" class="torch-btn" hidden>💡</button>
 </section>
@@ -508,6 +515,16 @@ button:active{transform:scale(.985)}
     return null;
   };
 
+  // مطابقة بكود الصنف بس
+  A.matchByCode = function (raw) {
+    var n = A.norm(raw);
+    if (!n) return null;
+    var m = A.master;
+    if (m.byCode.has(n)) return A.itemAt(pickIdx(m.byCode.get(n)));
+    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1))));
+    return null;
+  };
+
   A.searchByName = function (q, limit) {
     limit = limit || 5;
     var m = A.master;
@@ -595,6 +612,21 @@ button:active{transform:scale(.985)}
       m.set(k, (m.get(k) || 0) + 1);
     }
     return m;
+  };
+
+  // إضافة سطر جديد لصنف اتختار من البحث بالاسم/الكود
+  A.addItemLine = function (item, qty) {
+    var line = {
+      id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      raw: item.barcode || item.code || item.name,
+      qty: qty || 1, scans: 1, matched: true, how: 'اختيار يدوي',
+      name: item.name, barcode: item.barcode, code: item.code,
+      unit: item.unit, supplier: item.supplier,
+      cost: item.cost, price: item.price
+    };
+    A.lines().unshift(line);
+    A.saveState();
+    return line;
   };
 
   A.assignItem = function (lineId, item) {
@@ -739,7 +771,7 @@ button:active{transform:scale(.985)}
 
 })();
 </script>
-<script>/* app.scan.js — الكاميرا وفك الباركود (ZXing، مش BarcodeDetector) */
+<script>/* app.scan.js — كاميرا + قراءة أكتر من باركود في اللقطة الواحدة (ZXing) */
 (function () {
   'use strict';
   var A = window.A;
@@ -747,17 +779,35 @@ button:active{transform:scale(.985)}
   var S = A.scan = {
     running: false,
     torch: false,
-    onHit: null,          // function(text)
-    onStatus: null,       // function(statusText)
-    lastHit: '',
-    lastHitAt: 0
+    torchSupported: false,
+    onBurst: null,        // function(texts[]) — بيرجّع كل الباركودات اللي اتقرت في اللقطة
+    onStatus: null,
+    lastBurstAt: 0,
+    lastBurstCount: 0
+  };
+
+  // إعدادات المسح
+  var CFG = {
+    wantW: 1920, wantH: 1080,      // دقة أعلى من الكاميرا
+    bandMaxWidth: 1400,            // تصغير الكادر الكامل (المسار السريع)
+    gridCols: 3, gridRows: 4,      // شبكة المسار التفصيلي
+    gridCellW: 0.55, gridCellH: 0.40,   // حجم الخلية نسبةً للكادر (بتتحرك بنوافذ متراكبة)
+    gridScale: 0.85,
+    idleFineEvery: 3,              // لما مفيش حاجة في الكادر: الشبكة كل ٣ محاولات
+    tickMs: 190,                   // كل قد إيه نحاول نقرا
+    pauseAfterBurstMs: 1100,       // نوقف لحظة بعد ما نلاقي حاجة (عشان ما نكررش)
+    perCodeCooldownMs: 1200,       // أمان إضافي ضد التكرار اللحظي
+    graceTicks: 3                  // الباركود يغيب لثانيتين قبل ما نعتبره خرج من الكادر
   };
 
   var video = null, stream = null, track = null;
   var canvas = document.createElement('canvas');
   var cctx = canvas.getContext('2d', { willReadFrequently: true });
-  var reader = null, hints = null;
-  var rafId = 0, lastTick = 0, paused = false;
+  var reader = null, hints = null, hintsFast = null;
+  var rafId = 0, lastTick = 0, paused = false, pauseUntil = 0;
+  var seen = {};   // باركود -> آخر مرة اتقرا
+  var tickCount = 0, fineTick = true;
+  var visible = {};   // الباركودات اللي ظاهرة دلوقتي في الكادر
 
   function initReader() {
     var ZX = window.ZXing;
@@ -770,6 +820,8 @@ button:active{transform:scale(.985)}
       ZX.BarcodeFormat.ITF, ZX.BarcodeFormat.CODABAR
     ]);
     hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+    hintsFast = new Map();
+    hintsFast.set(ZX.DecodeHintType.POSSIBLE_FORMATS, hints.get(ZX.DecodeHintType.POSSIBLE_FORMATS));
   }
 
   function status(t) { if (S.onStatus) S.onStatus(t); }
@@ -789,23 +841,30 @@ button:active{transform:scale(.985)}
         audio: false,
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: CFG.wantW },
+          height: { ideal: CFG.wantH },
+          frameRate: { ideal: 30 },
           advanced: [{ focusMode: 'continuous' }]
         }
       });
       video.srcObject = stream;
       track = stream.getVideoTracks()[0];
-      try { await video.play(); } catch (e) {}
-      S.running = true;
-      paused = false;
-      lastTick = 0;
-      rafId = requestAnimationFrame(loop);
-      status('شغالة');
       try {
         var caps = track.getCapabilities ? track.getCapabilities() : {};
         S.torchSupported = !!(caps && caps.torch);
-      } catch (e) { S.torchSupported = false; }
+        var adv = [];
+        if (caps && caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) adv.push({ focusMode: 'continuous' });
+        if (adv.length) await track.applyConstraints({ advanced: adv }).catch(function () {});
+      } catch (e) {}
+      try { await video.play(); } catch (e) {}
+      S.running = true;
+      paused = false;
+      pauseUntil = 0;
+      lastTick = 0;
+      seen = {};
+      visible = {};
+      rafId = requestAnimationFrame(loop);
+      status('شغالة');
       return true;
     } catch (e) {
       S.running = false;
@@ -829,7 +888,7 @@ button:active{transform:scale(.985)}
   };
 
   S.pause = function () { paused = true; };
-  S.resume = function () { paused = false; lastTick = 0; };
+  S.resume = function () { paused = false; lastTick = 0; pauseUntil = 0; };
 
   S.toggleTorch = async function () {
     if (!track) return false;
@@ -840,34 +899,74 @@ button:active{transform:scale(.985)}
     } catch (e) { S.torch = false; return false; }
   };
 
-  function grab() {
-    var vw = video.videoWidth, vh = video.videoHeight;
-    if (!vw || !vh) return null;
-    var cw = Math.round(vw * 0.92), ch = Math.round(vh * 0.55);
-    var sx = Math.round((vw - cw) / 2), sy = Math.round((vh - ch) / 2);
-    var scale = Math.min(1, 820 / cw);
-    var dw = Math.max(80, Math.round(cw * scale)), dh = Math.max(60, Math.round(ch * scale));
+  /* ---------------- قراءة صورة كاملة ---------------- */
+  // بيرسم الصورة على canvas ويقراها (نفس مسار الكاميرا) — مستخدمة في الاختبار كمان
+  function grabFrame(src, sw, sh, sx, sy, maxW, fixedScale) {
+    var scale = fixedScale || Math.min(1, (maxW || CFG.bandMaxWidth) / sw);
+    var dw = Math.max(40, Math.round(sw * scale));
+    var dh = Math.max(24, Math.round(sh * scale));
     canvas.width = dw; canvas.height = dh;
-    cctx.drawImage(video, sx, sy, cw, ch, 0, 0, dw, dh);
+    cctx.drawImage(src, sx, sy, sw, sh, 0, 0, dw, dh);
     var d = cctx.getImageData(0, 0, dw, dh).data;
     var g = new Uint8ClampedArray(dw * dh);
     for (var i = 0, p = 0; p < g.length; i += 4, p++) g[p] = (d[i] + 2 * d[i + 1] + d[i + 2]) >> 2;
     return { g: g, w: dw, h: dh };
   }
 
-  function tryDecode() {
-    if (!reader) return null;
-    var img = grab();
-    if (!img) return null;
+  function decodeImg(img, useHints) {
+    if (!reader || !img) return null;
+    var ZX = window.ZXing;
     try {
-      var ZX = window.ZXing;
       var lum = new ZX.RGBLuminanceSource(img.g, img.w, img.h);
-      var bmp = new ZX.BinaryBitmap(new ZX.HybridBinarizer(lum));
-      return reader.decode(bmp, hints).getText();
+      return reader.decode(new ZX.BinaryBitmap(new ZX.HybridBinarizer(lum)), useHints).getText();
     } catch (e) {
-      return null;
+      // محاولة تانية ببانرايزر مختلف — بيساعد مع الخطوط الرفيعة
+      try {
+        var lum2 = new ZX.RGBLuminanceSource(img.g, img.w, img.h);
+        return reader.decode(new ZX.BinaryBitmap(new ZX.GlobalHistogramBinarizer(lum2)), useHints).getText();
+      } catch (e2) {
+        return null;
+      }
     }
   }
+
+  // بيرجّع كل الباركودات اللي في المصدر (فيديو أو صورة)
+  // (١) الكادر كله بدقة مصغّرة — بيمسك الباركود الكبير القريب
+  // (٢) شبكة خلايا بنوافذ متراكبة بحجم باركود واحد — كل خلية بتقرا واحد، فبنلم كل اللي في الكادر
+  function readAll(src, vw, vh, doFine) {
+    var found = [], seenHere = {};
+
+    function push(t) {
+      if (!t) return;
+      var k = A.norm(t);
+      if (!k || seenHere[k]) return;
+      seenHere[k] = 1;
+      found.push(t);
+    }
+
+    push(decodeImg(grabFrame(src, vw, vh, 0, 0), hints));
+    if (doFine === false) return found;
+
+    var cols = CFG.gridCols, rows = CFG.gridRows;
+    var cw = Math.round(vw * CFG.gridCellW), ch = Math.round(vh * CFG.gridCellH);
+    cw = Math.min(vw, Math.max(240, cw));
+    ch = Math.min(vh, Math.max(140, ch));
+    for (var r = 0; r < rows; r++) {
+      var gy = rows > 1 ? Math.round(r * (vh - ch) / (rows - 1)) : 0;
+      for (var c = 0; c < cols; c++) {
+        var gx = cols > 1 ? Math.round(c * (vw - cw) / (cols - 1)) : 0;
+        push(decodeImg(grabFrame(src, cw, ch, gx, gy, 9999, CFG.gridScale), hintsFast));
+      }
+    }
+    return found;
+  }
+  S.readAll = readAll;
+
+  // اختبار: صورة -> باركودات
+  S.decodeImageElement = function (imgEl) {
+    initReader();
+    return readAll(imgEl, imgEl.naturalWidth || imgEl.width, imgEl.naturalHeight || imgEl.height, true);
+  };
 
   var actx = null;
   function beep(ok) {
@@ -884,17 +983,45 @@ button:active{transform:scale(.985)}
   }
   A.beep = beep;
 
+  function hasVisible() {
+    for (var k in visible) return true;
+    return false;
+  }
+
   function loop(ts) {
     if (!S.running) return;
-    if (!paused && ts - lastTick > 110) {
+    if (!paused && ts > pauseUntil && ts - lastTick > CFG.tickMs) {
       lastTick = ts;
-      var txt = tryDecode();
-      if (txt) {
+      tickCount++;
+      fineTick = (tickCount % CFG.idleFineEvery === 0) || hasVisible();
+      var vw = video.videoWidth, vh = video.videoHeight;
+      if (vw && vh) {
+        var all = readAll(video, vw, vh, fineTick);
         var now = Date.now();
-        if (txt !== S.lastHit || now - S.lastHitAt > 1800) {
-          S.lastHit = txt; S.lastHitAt = now;
-          if (navigator.vibrate) navigator.vibrate(30);
-          if (S.onHit) S.onHit(txt);
+        var fresh = [], cur = {}, i, k;
+
+        for (i = 0; i < all.length; i++) cur[A.norm(all[i])] = all[i];
+
+        // الباركود اللي لسه ظاهر في الكادر ما بيتضافش تاني — لازم يخرج ويرجع
+        for (k in visible) {
+          if (!cur[k]) {
+            visible[k].miss++;
+            if (visible[k].miss >= CFG.graceTicks) delete visible[k];
+          } else visible[k].miss = 0;
+        }
+        for (k in cur) {
+          if (!visible[k]) {
+            visible[k] = { miss: 0 };
+            if (!seen[k] || now - seen[k] > CFG.perCodeCooldownMs) fresh.push(cur[k]);
+          }
+          seen[k] = now;
+        }
+        if (fresh.length) {
+          S.lastBurstCount = fresh.length;
+          S.lastBurstAt = now;
+          pauseUntil = ts + CFG.pauseAfterBurstMs;
+          if (navigator.vibrate) navigator.vibrate(fresh.length > 1 ? [20, 40, 20] : 30);
+          if (S.onBurst) S.onBurst(fresh);
         }
       }
     }
@@ -1057,6 +1184,43 @@ button:active{transform:scale(.985)}
   }
 
   /* ---------------- المسح ---------------- */
+  var burstTimer = 0;
+  A.showBurst = function (n) {
+    var b = $('camBurst');
+    if (!b) return;
+    b.hidden = false;
+    b.textContent = n > 1 ? ('✓ اتقرا ' + n + ' باركودات') : '✓ باركود واحد';
+    clearTimeout(burstTimer);
+    burstTimer = setTimeout(function () { b.hidden = true; }, 2600);
+  };
+
+  // دفعة من الكاميرا: كل الباركودات اللي اتقرت في اللقطة
+  A.handleBurst = function (texts) {
+    if (!texts || !texts.length) return;
+    var added = [], last = null, mism = 0, dupN = 0;
+    for (var i = 0; i < texts.length; i++) {
+      var res = A.addScan(texts[i]);
+      if (res.added) { added.push(res.line); last = res.line; }
+    }
+    if (!added.length) return;
+    A.ui.render();
+    for (var j = 0; j < added.length; j++) A.ui.flash(added[j].id);
+    A.showBurst(added.length);
+    A.beep(added.length > 1 || added[0].matched);
+
+    var dm = A.duplicateMap();
+    for (var k = 0; k < added.length; k++) {
+      if (!added[k].matched) mism++;
+      if ((dm.get(A.lineKey(added[k])) || 0) > 1) dupN++;
+    }
+    if (added.length > 1) {
+      A.toast('اتقرا ' + added.length + ' باركودات' + (mism ? ' · ' + mism + ' مش في الدليل' : '') + (dupN ? ' · ' + dupN + ' متكرر' : ''), 2600);
+    } else if (!added[0].matched) A.toast('مش في الدليل — دوس على السطر تختار الصنف', 2600);
+    else if (A.isMismatch(added[0])) A.toast('⚠ مورد مختلف! الصنف للمورد ' + added[0].supplier, 3000);
+    else if (dupN) A.toast('⚠ متكرر — ' + added[0].name, 2200);
+    else A.toast(added[0].name, 1200);
+  };
+
   A.handleScan = function (text) {
     var res = A.addScan(text);
     if (!res.added) return;
@@ -1080,7 +1244,7 @@ button:active{transform:scale(.985)}
       var ok = await A.scan.start();
       if (ok) {
         $('camBox').classList.add('live');
-        $('camMsg').textContent = 'حط الباركود داخل المربع';
+        $('camMsg').textContent = 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة';
         if (A.scan.torchSupported) $('btnTorch').hidden = false;
         if (!A.supplier()) A.toast('متنساش تختار المورد الأول', 2600);
       }
@@ -1106,10 +1270,10 @@ button:active{transform:scale(.985)}
   A.initUI = function () {
     bindList();
     bindBars();
-    A.scan.onHit = A.handleScan;
+    A.scan.onBurst = A.handleBurst;
     A.scan.onStatus = function (t) {
       var m = $('camMsg');
-      m.textContent = (t === 'شغالة') ? 'حط الباركود داخل المربع' : t;
+      m.textContent = (t === 'شغالة') ? 'صوّر الفاتورة كلها — بيقرا أكتر من باركود مرة واحدة' : t;
     };
     A.scan.attach($('video'));
     A.ui.render();
@@ -1162,9 +1326,115 @@ button:active{transform:scale(.985)}
     });
   };
 
-  /* ---------- إدخال يدوي ---------- */
+  /* ---------- إدخال يدوي: باركود / كود الصنف / بالاسم ---------- */
   A.sheets.manual = function () {
-    A.keypad({ title: 'باركود أو كود الصنف', maxLen: 14, onDone: function (v) { A.handleScan(v); } });
+    var tab = 'barcode';
+    var val = '';
+
+    var html = '<button class="sheet-x" data-x="close">✕</button>'
+      + '<h2>إدخال يدوي</h2>'
+      + '<div class="seg tabs">'
+      + '<button data-tab="barcode" class="on">بالباركود</button>'
+      + '<button data-tab="code">بكود الصنف</button>'
+      + '<button data-tab="name">بالاسم</button>'
+      + '</div>'
+      + '<div id="mBody"></div>';
+
+    A.openSheet(html, function (root) {
+      var body = root.querySelector('#mBody');
+
+      function renderBody() {
+        if (tab === 'name') {
+          body.innerHTML = '<input class="search-in" id="mQ" placeholder="اكتب جزء من اسم الصنف…" autocomplete="off">'
+            + '<div class="list-pick" id="mList" style="margin-top:10px"></div>';
+          var q = body.querySelector('#mQ'), listEl = body.querySelector('#mList');
+          var timer = 0;
+          q.addEventListener('input', function () {
+            clearTimeout(timer);
+            var v = q.value.trim();
+            if (v.length < 2) { listEl.innerHTML = ''; return; }
+            timer = setTimeout(function () { show(A.searchByName(v, 6)); }, 200);
+          });
+          function show(res) {
+            if (!res.length) { listEl.innerHTML = '<div class="sheet-sub">مفيش نتائج — جرّب كلمة أقل</div>'; return; }
+            listEl.innerHTML = res.map(function (it, i) {
+              var bits = [];
+              if (isFinite(it.cost)) bits.push('تكلفة ' + A.fmt(it.cost));
+              if (isFinite(it.price)) bits.push('بيع ' + A.fmt(it.price));
+              return '<button class="pick" data-i="' + i + '">'
+                + '<div class="pick-main">'
+                + '<div class="pick-name">' + A.esc(it.name) + '</div>'
+                + '<div class="pick-meta"><span class="num">' + A.esc(it.barcode || '—') + '</span> · <span class="num">' + A.esc(it.code || '—') + '</span> · مورد ' + A.esc(it.supplier || '—') + '</div>'
+                + (bits.length ? '<div class="pick-meta">' + bits.join(' · ') + '</div>' : '')
+                + '</div></button>';
+            }).join('');
+            listEl.querySelectorAll('.pick').forEach(function (el, i) {
+              el.addEventListener('click', function () {
+                A.addItemLine(res[i]);
+                A.ui.render();
+                A.toast('اتضاف: ' + res[i].name, 1800);
+                q.value = '';
+                listEl.innerHTML = '';
+                q.focus();
+              });
+            });
+          }
+          setTimeout(function () { q.focus(); }, 120);
+          return;
+        }
+
+        var isCode = tab === 'code';
+        body.innerHTML = '<div class="kp-display" id="mVal">—</div>'
+          + '<div class="kp-grid">'
+          + ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(function (d) {
+              return '<button data-kp="d" data-v="' + d + '">' + d + '</button>';
+            }).join('')
+          + '<button class="fn" data-kp="back">⌫</button>'
+          + '<button data-kp="d" data-v="0">0</button>'
+          + '<button class="go" data-kp="ok">إضافة</button>'
+          + '</div>'
+          + '<div class="sheet-sub" style="margin:10px 0 0">' + (isCode
+              ? 'اكتب كود الصنف (اللي في الدليل) — بيتطابق على الكود مباشرة.'
+              : 'اكتب الباركود اللي على الفاتورة — بيتطابق على الكود أو الباركود.') + '</div>';
+
+        var disp = body.querySelector('#mVal');
+        val = '';
+        body.querySelectorAll('[data-kp]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var act = b.getAttribute('data-kp');
+            if (act === 'd') { if (val.length < 14) { val += b.getAttribute('data-v'); disp.textContent = val; } }
+            else if (act === 'back') { val = val.slice(0, -1); disp.textContent = val || '—'; }
+            else if (act === 'ok') {
+              if (!val) { A.toast('اكتب رقم الأول'); return; }
+              if (isCode) {
+                var it = A.matchByCode(val);
+                if (it) { A.addItemLine(it); A.ui.render(); A.toast('اتضاف: ' + it.name, 1800); }
+                else A.toast('الكود ' + val + ' مش في الدليل', 2600);
+              } else {
+                A.handleScan(val);
+              }
+              val = ''; disp.textContent = '—';
+            }
+          });
+        });
+      }
+
+      renderBody();
+
+      root.addEventListener('click', function (ev) {
+        var t = ev.target.closest('[data-tab]');
+        if (t) {
+          tab = t.getAttribute('data-tab');
+          root.querySelectorAll('[data-tab]').forEach(function (b) {
+            b.classList.toggle('on', b.getAttribute('data-tab') === tab);
+          });
+          renderBody();
+          return;
+        }
+        var x = ev.target.closest('[data-x]');
+        if (x && x.getAttribute('data-x') === 'close') A.closeSheet();
+      });
+    });
   };
 
   /* ---------- تعديل سطر ---------- */
@@ -1529,6 +1799,9 @@ button:active{transform:scale(.985)}
         } else if (f === 'supplier') {
           A.setLineSupplier(id, inp.value.trim());
           renderTable();
+        } else if (f === 'qty') {
+          var v2 = parseInt(inp.value.replace(/[^0-9]/g, ''), 10);
+          if (!(v2 > 0)) { A.setQty(id, 1); inp.value = '1'; renderSub(); }
         }
       });
 
@@ -1926,7 +2199,6 @@ button:active{transform:scale(.985)}
   A.pickMasterFile = function () {
     var inp = document.createElement('input');
     inp.type = 'file';
-    inp.accept = '.gz,.tsv,.csv,.txt,application/gzip,text/csv,text/plain';
     inp.style.display = 'none';
     document.body.appendChild(inp);
     inp.addEventListener('change', async function () {
