@@ -3303,7 +3303,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v8</b> · 28 ديسمبر 2026 · إصلاح اتجاه صورة المعرض + قراءة أخف على الموبايل</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v9</b> · 28 ديسمبر 2026 · قراءة الورقة بمقاسات متعددة</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -3932,78 +3932,107 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return { y0: Math.max(0, Math.round(bs * ky) - 6), y1: Math.min(sh, Math.round(be * ky) + 6) };
   }
 
-  // بيجهز الصورة: قص الورقة + تكبير + رمادي + تباين
-  O.prepare = function (src, sw, sh, forceFull, noContrast) {
-    var box = forceFull ? { x: 0, y: 0, w: sw, h: sh } : (paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh });
-    // عرض مستهدف ثابت بدل حد أدنى للتكبير: صورة معرض كاملة الدقة (3024+) كانت
-    // بتتكبر ×1.4 وتوصل ~16MP على الآيفون (ذاكرة/بطء) من غير فايدة للأرقام.
-    // التصغير لعرض 2600 بيخلي أرقام الباركود كبيرة كفاية، والصورة الصغيرة
-    // (960) بتتكبر لنفس العرض زي قبل بالضبط.
-    var scale;
-    if (forceFull) {
-      scale = Math.min(2, 1600 / box.w);
-    } else {
-      scale = Math.min(3, 2600 / box.w);
+  // تنعيم خفيف (box blur مرتين ≈ Gaussian) — الصورة الحادة جدًا من كاميرا
+  // الموبايل بتخلي Tesseract يلخبط تقسيم السطور؛ التنعيم بيقرّبها من الصورة
+  // المضغوطة اللي كانت بتتقرا أحسن. بيشتغل على قناة واحدة (رمادي).
+  function softBlur(a, W, H) {
+    var src = new Float32Array(W * H), tmp = new Float32Array(W * H), i, x, y, s;
+    for (i = 0; i < W * H; i++) src[i] = a[i * 4];
+    for (var pass = 0; pass < 2; pass++) {
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        s = 0;
+        for (var dx = -2; dx <= 2; dx++) s += src[y * W + Math.min(W - 1, Math.max(0, x + dx))];
+        tmp[y * W + x] = s / 5;
+      }
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+        s = 0;
+        for (var dy = -2; dy <= 2; dy++) s += tmp[Math.min(H - 1, Math.max(0, y + dy)) * W + x];
+        src[y * W + x] = s / 5;
+      }
     }
+    for (i = 0; i < W * H; i++) a[i * 4] = a[i * 4 + 1] = a[i * 4 + 2] = src[i];
+  }
+
+  // بيجهز الصورة: قص الورقة + مقاس مستهدف + رمادي (+ إطار أبيض/تنعيم/تباين)
+  // opt: {targetW, border, blur, contrast, full, box}
+  // درس v8: نفس الورقة عند عرض 2600 اتقرت 10/12 من صورة مضغوطة مكبّرة
+  // و3 بس من صورة موبايل حادة — Tesseract حساس جدًا لمقاس الحرف وحدّته،
+  // فالمحاولات بقت بمقاسات ومعالجات متنوعة ونتائجها بتندمج.
+  O.prepare = function (src, sw, sh, opt) {
+    opt = opt || {};
+    var box = opt.box || (opt.full ? { x: 0, y: 0, w: sw, h: sh }
+      : (paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh }));
+    var targetW = opt.targetW || 1600;
+    var scale = Math.min(3, targetW / box.w);
     var px = box.w * box.h * scale * scale;
     if (px > 9e6) scale = Math.sqrt(9e6 / (box.w * box.h));
-    O.lastBox = box; O.lastScale = scale; O.lastSh = sh;
+    var border = opt.border || 0;
+    O.lastBox = box; O.lastScale = scale; O.lastSh = sh; O.lastBorder = border;
     var cv = document.createElement('canvas');
-    cv.width = Math.max(1, Math.round(box.w * scale));
-    cv.height = Math.max(1, Math.round(box.h * scale));
+    cv.width = Math.max(1, Math.round(box.w * scale)) + border * 2;
+    cv.height = Math.max(1, Math.round(box.h * scale)) + border * 2;
     var cx = cv.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, cv.width, cv.height);
+    if (border) { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); }
+    cx.drawImage(src, box.x, box.y, box.w, box.h, border, border,
+      cv.width - border * 2, cv.height - border * 2);
     var d = cx.getImageData(0, 0, cv.width, cv.height);
     var a = d.data;
     for (var i = 0; i < a.length; i += 4) {
       var g = a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
-      if (!noContrast) g = Math.min(255, Math.max(0, (g - 128) * 1.5 + 128));
+      if (opt.contrast) g = Math.min(255, Math.max(0, (g - 128) * 1.5 + 128));
       a[i] = a[i + 1] = a[i + 2] = g;
     }
+    if (opt.blur) softBlur(a, cv.width, cv.height);
     cx.putImageData(d, 0, 0);
     return cv;
   };
 
-  // قراءة الورقة بمحاولات متدرجة ودمج النتائج (إزالة التكرار في parse):
-  // (١) قص الورقة رمادي بدون تباين قوي PSM4 — التباين القوي كان بيضيّع صفوف الجدول.
-  // (٢) عند الضعف: نفس القص بتباين PSM6. (٣) عند الضعف: أرقام فقط PSM6.
-  // الضعف = أصناف قليلة أو نسبة مطابقة منخفضة — بدون شرط عدد صفوف،
-  // لأن الورقة اللي اتقرا منها بند واحد هي أضعف حالة أصلًا.
+  // قراءة الورقة بمحاولات متنوعة المقاس والمعالجة ودمج النتائج (إزالة
+  // التكرار في parse). الترتيب من مصفوفة اختبار فعلية (صورة مضغوطة 960
+  // ومحاكاة صورة موبايل حادة 3024 لنفس الورقة): التسلسل ده وصل 10/12
+  // بصفر مطابقة غلط على المدخلين، بينما مقاس واحد (2600) جاب 3 بس على
+  // الحادة. التوقف بدري عند 10 أصناف، أو محاولتين ورا بعض من غير صنف
+  // جديد بعد ما جبنا 6+ (النسبة لوحدها مضللة لأن سطور القمامة بتتراكم).
   O.recognize = async function (src, sw, sh, onStep) {
     var w = await O.init();
-    var attempts = [
-      { full: false, contrast: false, psm: '6', wl: '', label: 'بقرا الورقة…' },
-      { full: false, contrast: true, psm: '6', wl: '', label: 'بحاول تاني بتباين أوضح…' },
-      { full: false, contrast: false, psm: '6', wl: '0123456789', label: 'بحاول تالت على الأرقام بس…' },
-      { full: false, contrast: false, psm: '4', wl: '', label: 'بحاول رابع على ترتيب الورقة…' },
-      { full: true, contrast: false, psm: '6', wl: '', label: 'بحاول على الصورة كاملة…' }
-    ];
-    var text = '', best = 0;
-    var diag = ['[تشخيص v8] مصدر ' + sw + 'x' + sh
-      + ((A.scan && A.scan.lastGrab) ? ' · ' + A.scan.lastGrab : '')];
+    var box = paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh };
+    O.lastPaper = box;
+    var big = box.w > 2000;   // صورة كاميرا حادة كاملة الدقة
+    var A1300B = { targetW: 1300, border: 50, psm: '6', label: 'بقرا الورقة…' };
+    var A1600G = { targetW: 1600, psm: '6', label: 'بحاول بمقاس تاني…' };
+    var A1600B = { targetW: 1600, border: 50, psm: '6', label: 'بحاول بإطار أوضح…' };
+    var A2000S = { targetW: 2000, blur: true, psm: '6', label: 'بحاول بتنعيم الصورة…' };
+    var A1600S = { targetW: 1600, psm: '11', label: 'بحاول على أجزاء الورقة…' };
+    var A800G = { targetW: 800, psm: '6', label: 'بحاول بمقاس أصغر…' };
+    // الإطار عند 1600 كان الأقوى للصورة الصغيرة وبطيئًا بلا مكسب للحادة،
+    // فبيتأخر لآخر القائمة مع الصور الكبيرة (وغالبًا التوقف البدري يلغيه).
+    var attempts = big
+      ? [A1300B, A1600G, A2000S, A1600S, A800G, A1600B]
+      : [A1300B, A1600G, A1600B, A2000S, A1600S, A800G];
+    var text = '', best = 0, noGain = 0;
+    var diag = ['[تشخيص v9] مصدر ' + sw + 'x' + sh
+      + ((A.scan && A.scan.lastGrab) ? ' · ' + A.scan.lastGrab : '')
+      + ' · قص ' + box.x + ',' + box.y + ' ' + box.w + 'x' + box.h];
     O.lastLines = [];
     for (var ai = 0; ai < attempts.length; ai++) {
       var at = attempts[ai];
-      if (ai > 0) {
-        var cur = O.parse(text);
-        var ratio = cur.rows ? cur.rowsMatched / cur.rows : 0;
-        // كفاية لو جبنا أصناف كتير ونسبة مطابقة عالية
-        if (cur.items.length >= 4 && ratio >= 0.8) break;
-        if (ai === 4 && cur.items.length >= 3) break;   // الصورة الكاملة آخر ملاذ
-      }
+      if (ai > 0 && (best >= 10 || (best >= 6 && noGain >= 2))) break;
       if (onStep) onStep(at.label);
-      await w.setParameters({ tessedit_pageseg_mode: at.psm, tessedit_char_whitelist: at.wl });
-      var cv = O.prepare(src, sw, sh, at.full, !at.contrast);
-      var box = O.lastBox, scale = O.lastScale;
-      diag.push('محاولة ' + (ai + 1) + ' psm' + at.psm + (at.wl ? ' أرقام' : '')
-        + ' قص ' + box.x + ',' + box.y + ' ' + box.w + 'x' + box.h
+      await w.setParameters({ tessedit_pageseg_mode: at.psm, tessedit_char_whitelist: '' });
+      var cv = O.prepare(src, sw, sh, { targetW: at.targetW, border: at.border,
+        blur: at.blur, box: box });
+      var scale = O.lastScale, border = O.lastBorder;
+      diag.push('محاولة ' + (ai + 1) + ' عرض' + at.targetW + ' psm' + at.psm
+        + (at.border ? ' إطار' + at.border : '') + (at.blur ? ' تنعيم' : '')
         + ' canvas ' + cv.width + 'x' + cv.height);
       var res = await w.recognize(cv);
       var t = (res && res.data && res.data.text) || '';
-      if (!at.full && ai === 0) O.lastPaper = box;
       text = text ? text + '\n' + t : t;
-      O.lastLines = O.lastLines.concat(linesFrom(res, box, scale));
-      best = O.parse(text).items.length;
+      O.lastLines = O.lastLines.concat(linesFrom(res, box, scale, border));
+      var now = O.parse(text).items.length;
+      noGain = now > best ? 0 : noGain + 1;
+      best = now;
+      diag[diag.length - 1] += ' ← أصناف ' + best;
     }
     // نرجّع الإعدادات الافتراضية لأي قراءة جاية
     try { await w.setParameters({ tessedit_pageseg_mode: '4', tessedit_char_whitelist: '' }); } catch (e) {}
@@ -4104,13 +4133,14 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   function normDigits(s) { return arDigitsToLatin(s); }
 
   // سطور الصورة بإحداثياتها الحقيقية (لو Tesseract رجّع bbox)
-  function linesFrom(res, box, scale) {
+  function linesFrom(res, box, scale, border) {
     var arr = (res && res.data && res.data.lines) || [];
-    var out = [];
+    var out = [], off = border || 0;
     for (var i = 0; i < arr.length; i++) {
       var L = arr[i], t = String(L.text || '').replace(/\s+/g, ' ').trim();
       if (!t || !L.bbox) continue;
-      out.push({ t: t, y0: box.y + (L.bbox.y0 / scale), y1: box.y + (L.bbox.y1 / scale) });
+      out.push({ t: t, y0: box.y + ((L.bbox.y0 - off) / scale),
+        y1: box.y + ((L.bbox.y1 - off) / scale) });
     }
     return out;
   }
