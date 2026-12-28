@@ -3303,7 +3303,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v9</b> · 28 ديسمبر 2026 · قراءة الورقة بمقاسات متعددة</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v10</b> · 28 ديسمبر 2026 · قراءة بمقاسات متعددة + تشخيص محفوظ</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -3314,7 +3314,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       + '<button class="btn primary wide" data-x="import">استيراد دليل الأصناف (‎.gz أو .tsv أو .csv)</button>'
       + (m.loaded ? '<button class="btn ghost wide" data-x="dropmaster">حذف الدليل من الجهاز</button>' : '')
       + '<button class="btn ghost wide" data-x="clear">مسح أصناف الفاتورة الحالية</button>'
-      + ((A.ocr && A.ocr.lastText) ? '<button class="btn ghost wide" data-x="ocrtext">نسخ نص آخر قراءة (تشخيص)</button>' : '')
+      + '<button class="btn ghost wide" data-x="ocrtext">نسخ نص آخر قراءة (تشخيص)</button>'
       + '</div>'
       + '<div class="sheet-sub" style="margin-top:14px">كل حاجة على الموبايل — مفيش أي بيانات بتتبعت لأي سيرفر. '
       + 'الفواتير ودليل الأصناف محفوظين على الجهاز، فالتطبيق بيفتح ويشتغل من غير نت.</div>';
@@ -3335,10 +3335,23 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           });
         } else if (act === 'ocrtext') {
           var txt = (A.ocr && A.ocr.lastText) || '';
+          if (!txt) { try { txt = localStorage.getItem('invoice_scan_last_ocr') || ''; } catch (e) {} }
+          if (!txt) { A.toast('لسه مفيش قراءة — صوّر ورقة الأول', 3200); return; }
+          var done = function () { A.toast('اتنسخ — الصقه في رسالة للمراجعة', 3200); };
+          var fallback = function () {
+            var ta = document.createElement('textarea');
+            ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.focus(); ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+            if (ok) done();
+            else if (navigator.share) navigator.share({ text: txt }).catch(function () {});
+            else A.toast('النسخ فشل على الجهاز ده', 3200);
+          };
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(txt).then(function () { A.toast('اتنسخ — ابعته في رسالة للمراجعة', 3200); },
-              function () { A.toast('النسخ فشل على الجهاز ده', 3200); });
-          } else if (navigator.share) { navigator.share({ text: txt }).catch(function () {}); }
+            navigator.clipboard.writeText(txt).then(done, fallback);
+          } else fallback();
         } else if (act === 'clear') {
           if (!confirm('مسح كل أصناف الفاتورة؟')) return; var c = A.current();
           if (c) { c.lines = []; A.saveState(); }
@@ -4037,6 +4050,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     // نرجّع الإعدادات الافتراضية لأي قراءة جاية
     try { await w.setParameters({ tessedit_pageseg_mode: '4', tessedit_char_whitelist: '' }); } catch (e) {}
     O.lastText = diag.join('\n') + '\n---\n' + text;
+    try { localStorage.setItem('invoice_scan_last_ocr', O.lastText.slice(0, 200000)); } catch (e) {}
     O.lastScore = best;
     return text;
   };
