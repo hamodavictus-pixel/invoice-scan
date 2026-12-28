@@ -694,6 +694,40 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 .toast{background:var(--ink);color:var(--bg);border-radius:6px;font-size:12px;font-weight:600}
 
 }
+/* ---------- بطاقة النتيجة الفورية ---------- */
+.instant-card{position:fixed;inset-inline:12px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:60;
+  max-width:680px;margin-inline:auto;background:var(--surface);color:var(--ink);border:1.5px solid var(--accent);
+  border-radius:16px;box-shadow:var(--shadow-2);padding:12px 14px;max-height:46dvh;overflow-y:auto;
+  animation:instantIn .18s cubic-bezier(.2,.8,.2,1) both}
+@keyframes instantIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.instant-card.bad{border-color:var(--bad)} .instant-card.warn{border-color:var(--warn)}
+.instant-head{display:flex;align-items:center;gap:8px}
+.instant-kicker{font-size:11px;font-weight:800;color:var(--accent);letter-spacing:.2px}
+.instant-card.bad .instant-kicker{color:var(--bad)} .instant-card.warn .instant-kicker{color:var(--warn)}
+.instant-close{margin-inline-start:auto;width:34px;height:34px;border-radius:9px;color:var(--dim);font-size:15px;flex:0 0 auto}
+.instant-name{font-size:17px;font-weight:800;line-height:1.35;margin-top:2px;overflow-wrap:anywhere}
+.instant-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px 10px;margin-top:9px}
+.instant-grid div{min-width:0}.instant-grid span{display:block;font-size:10.5px;font-weight:700;color:var(--dim)}
+.instant-grid b{display:block;font-size:13px;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.instant-grid .num{direction:ltr;unicode-bidi:embed;text-align:right}
+.instant-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.instant-badges span{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;background:var(--accent-soft);color:var(--ink-2);border:1px solid var(--line)}
+.instant-badges .review{background:var(--warn-soft);color:var(--warn)} .instant-badges .danger{background:var(--bad-soft);color:var(--bad)}
+.instant-actions{display:flex;align-items:center;gap:8px;margin-top:11px}
+.instant-qty{display:flex;align-items:center;gap:6px}.instant-qty button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);font-size:19px;font-weight:800;color:var(--ink-2)}
+.instant-qty button:disabled{opacity:.35}.instant-qty b{min-width:34px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.instant-actions .sp{flex:1}.instant-act{height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);font-weight:800;font-size:13px;color:var(--ink-2)}
+.instant-act.primary{background:var(--accent);border-color:var(--accent);color:#fff}.instant-act.danger{color:var(--bad)}
+.instant-summary{font-size:13px;font-weight:700;color:var(--ink-2);margin-top:3px;line-height:1.55}
+.instant-mini{margin-top:8px;border-top:1px solid var(--line)}
+.instant-mini div{display:flex;gap:8px;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line-2);font-size:12.5px}
+.instant-mini span:first-child{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.instant-mini span:last-child{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.instant-preview{margin-top:10px;border:1.5px solid var(--accent);border-radius:14px;padding:11px 12px;background:var(--accent-soft)}
+.instant-preview.bad{border-color:var(--bad);background:var(--bad-soft)}
+.instant-preview .instant-name{font-size:15.5px}
+@media (max-width:430px){.instant-grid{grid-template-columns:repeat(2,1fr)}.instant-card{bottom:calc(80px + env(safe-area-inset-bottom))}}
+
 </style>
 </head>
 <body>
@@ -762,6 +796,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   <div class="sheet" id="sheetInner"></div>
 </div>
 
+<div id="instantCard" class="instant-card" hidden role="status" aria-live="polite"></div>
 <div id="toast" class="toast" hidden></div>
 
 <div id="boot" class="boot">
@@ -792,11 +827,60 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     names: [], normNames: [], barcodes: [], codes: [], units: [], suppliers: [],
     costs: [], prices: [],
     count: 0, loaded: false, normReady: false, hasPrice: false,
-    supplierList: []
+    supplierList: [],
+    // فهرس بحث الاسم: أسماء مطبّعة في نص واحد + كلمات مضغوطة (postings)
+    searchReady: false, searchBuilding: false,
+    nameBlob: '', nameOff: null, vocabBlob: '', vocabOff: null,
+    vocabPostOff: null, vocabPost: null, searchVisited: null, searchStamp: 0
   };
 
   var LS_KEY = 'invoice_scan_v2';
   var LS_OLD = 'invoice_scan_v1';
+  var LS_CORR = 'invoice_scan_corrections_v1';  // ذاكرة تصحيحات منفصلة — لا تمس بيانات invoice_scan_v2
+
+  /* ذاكرة التصحيحات: الرقم المقروء غلط -> الصنف الصح اللي اختاره المستخدم.
+     بتتخزن محليًا وبتتطبق في المطابقات الجاية بدل ما يتكرر نفس الغلط. */
+  A.corrections = {};
+  try {
+    var _corrRaw = localStorage.getItem(LS_CORR);
+    if (_corrRaw) { var _corrObj = JSON.parse(_corrRaw); if (_corrObj && typeof _corrObj === 'object') A.corrections = _corrObj; }
+  } catch (e) { A.corrections = {}; }
+
+  function saveCorrections() {
+    try { localStorage.setItem(LS_CORR, JSON.stringify(A.corrections)); } catch (e) {}
+  }
+
+  A.learnCorrection = function (raw, item) {
+    if (!raw || !item) return false;
+    var key = A.norm(raw);
+    // بنتعلم بس من أرقام طويلة كفاية (كود/باركود) — مش من أسماء أو أرقام قصيرة ممكن تتكرر بمعاني مختلفة
+    if (!/^\d{6,16}$/.test(key)) return false;
+    var b = A.norm(item.barcode), c = A.norm(item.code);
+    if (!b && !c) return false;
+    if (key === b || key === c) return false;   // دي مطابقة دقيقة أصلًا، مفيش تصحيح يتحفظ
+    A.corrections[key] = { b: item.barcode || '', c: item.code || '', sup: item.supplier || '', at: Date.now() };
+    var keys = Object.keys(A.corrections);
+    if (keys.length > 2000) {   // سقف أمان: نمسح الأقدم
+      keys.sort(function (x, y) { return (A.corrections[x].at || 0) - (A.corrections[y].at || 0); });
+      for (var i = 0; i < keys.length - 2000; i++) delete A.corrections[keys[i]];
+    }
+    saveCorrections();
+    return true;
+  };
+
+  function correctionHit(n) {
+    var e = A.corrections[n];
+    if (!e || !A.master.loaded) return null;
+    var m = A.master, idx;
+    if (e.b && m.byBarcode.has(A.norm(e.b))) idx = pickIdx(m.byBarcode.get(A.norm(e.b)));
+    else if (e.c && m.byCode.has(A.norm(e.c))) idx = pickIdx(m.byCode.get(A.norm(e.c)));
+    else return null;   // الصنف مش في الدليل الحالي — منحتفظ بالتصحيح لوقت ما الدليل يرجع
+    var item = A.itemAt(idx);
+    // حماية سياق: لو فيه مورد مختار والتصحيح اتعلم لصنف مورد تاني، منفرضوش
+    var sup = A.supplier();
+    if (sup && sup.no && e.sup && String(e.sup) !== String(sup.no)) return null;
+    return { item: item, how: 'تصحيح محفوظ' };
+  }
 
   A.current = function () {
     var s = A.state;
@@ -933,24 +1017,41 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   }
   A.ean13Check = ean13Check;
 
-  var AR_DIGITS = ['\u0660', '\u0661', '\u0662', '\u0663', '\u0664', '\u0665', '\u0666', '\u0667', '\u0668', '\u0669'];
+  // تطبيع عربي سريع بمرور واحد (بدل ١٦ مرورًا) — مهم لبناء فهرس ٤٦٠ ألف اسم
   A.normAr = function (s) {
     if (!s) return '';
     var t = String(s).toLowerCase();
-    t = t.replace(/[\u064B-\u0652\u0670\u0640\u06D6-\u06ED]/g, '');
-    t = t.replace(/[\u0623\u0625\u0622]/g, '\u0627');
-    t = t.replace(/\u0649/g, '\u064A');
-    t = t.replace(/\u0629/g, '\u0647');
-    t = t.replace(/\u0624/g, '\u0648');
-    t = t.replace(/\u0626/g, '\u064A');
-    for (var d = 0; d < 10; d++) t = t.split(AR_DIGITS[d]).join(String(d));
-    t = t.replace(/[\u200B-\u200F\uFEFF]/g, '');
+    t = t.replace(/[\u064B-\u0652\u0670\u0640\u06D6-\u06ED\u200B-\u200F\uFEFF]|[\u0623\u0625\u0622\u0649\u0629\u0624\u0626\u0660-\u0669\u06F0-\u06F9]/g, function (c) {
+      var code = c.charCodeAt(0);
+      if (code >= 0x660 && code <= 0x669) return String(code - 0x660);
+      if (code >= 0x6f0 && code <= 0x6f9) return String(code - 0x6f0);
+      if (c === '\u0623' || c === '\u0625' || c === '\u0622') return '\u0627';
+      if (c === '\u0649' || c === '\u0626') return '\u064A';
+      if (c === '\u0629') return '\u0647';
+      if (c === '\u0624') return '\u0648';
+      return '';
+    });
     t = t.replace(/[^\u0621-\u064Aa-zA-Z0-9 ]+/g, ' ');
-    t = t.replace(/\s+/g, ' ').trim();
-    return t;
+    return t.replace(/\s+/g, ' ').trim();
   };
 
   /* ================= الفهرس ================= */
+  var searchGen = 0, searchBuild = null, searchWaiters = [];
+  A.whenSearchReady = function (cb) {
+    if (A.master.searchReady) { cb(); return; }
+    searchWaiters.push(cb);
+  };
+  var _supNameCache = { list: null, map: null };
+  A.supplierName = function (no) {
+    if (no === null || no === undefined || no === '') return '';
+    var list = A.master.supplierList || [];
+    if (_supNameCache.list !== list) {
+      var map = new Map();
+      for (var i = 0; i < list.length; i++) map.set(String(list[i].no), list[i].name || '');
+      _supNameCache = { list: list, map: map };
+    }
+    return _supNameCache.map.get(String(no)) || '';
+  };
   function putIdx(map, key, i) {
     var cur = map.get(key);
     if (cur === undefined) { map.set(key, i); return; }
@@ -965,6 +1066,10 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     m.costs = []; m.prices = [];
     m.count = 0; m.loaded = false; m.normReady = false; m.hasPrice = false;
     m.supplierList = [];
+    m.searchReady = false; m.searchBuilding = false;
+    m.nameBlob = ''; m.nameOff = null; m.vocabBlob = ''; m.vocabOff = null;
+    m.vocabPostOff = null; m.vocabPost = null; m.searchVisited = null; m.searchStamp = 0;
+    searchGen++; searchBuild = null;
   };
 
   A.addItem = function (barcode, name, code, unit, supNo, cost, price) {
@@ -975,7 +1080,6 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
     var i = m.names.length;
     m.names.push(name);
-    m.normNames.push('');
     m.barcodes.push(nb ? barcode : '');
     m.codes.push(nc ? code : '');
     m.units.push(unit || '');
@@ -991,30 +1095,126 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     }
     if (nc) putIdx(m.byCode, nc, i);
     m.count++;
+    if (m.searchReady) {   // صنف جديد بعد بناء الفهرس: إعادة بناء غير حاجبة
+      m.searchReady = false; m.normReady = false;
+      setTimeout(function () { A.buildNormNames(false); }, 0);
+    }
     return true;
   };
 
   A.itemAt = function (i) {
     var m = A.master;
     return {
+      idx: i,
       name: m.names[i], barcode: m.barcodes[i], code: m.codes[i],
       unit: m.units[i], supplier: m.suppliers[i],
       cost: m.costs[i], price: m.prices[i]
     };
   };
 
-  A.buildNormNames = function (sync) {
+  /* فهرس بحث الاسم:
+     - الأسماء المطبّعة (بدون مسافات) في نص واحد nameBlob + إزاحات، بدل ٤٦٠ ألف string منفصل.
+     - كلمات الاسم في قاموس vocabBlob، وكل كلمة لها قائمة أصناف مضغوطة في Int32Array.
+     البحث يبدأ من أندر كلمة في الاستعلام بدل فحص كل الأسماء.
+     البناء على دفعات بميزانية زمنية حتى لا يجمد الواجهة، والمطابقة بالكود/الباركود لا تنتظره أصلًا. */
+  A.buildNormNames = function (sync, onDone) {
     var m = A.master;
-    if (m.normReady) return;
-    var i = 0, n = m.names.length;
-    function step() {
-      var end = Math.min(n, i + 20000);
-      for (; i < end; i++) m.normNames[i] = A.normAr(m.names[i]).replace(/ /g, '');
-      if (i < n) { if (sync) step(); else setTimeout(step, 0); }
-      else m.normReady = true;
+    if (m.searchReady) { if (onDone) onDone(); return; }
+    if (onDone) searchWaiters.push(onDone);
+    if (searchBuild) {
+      if (sync) { while (searchBuild && !searchBuild.done) searchBuild.step(true); }
+      return;
     }
-    step();
+    var gen = searchGen;
+    var st = searchBuild = {
+      done: false, phase: 'names', i: 0, n: m.names.length,
+      tightParts: [], nameOff: new Uint32Array(m.names.length + 1), pos: 0,
+      tokenMap: new Map(), totalPost: 0,
+      vocabKeys: null, vocabIdx: 0, fillPos: 0
+    };
+    m.searchBuilding = true;
+
+    function finish() {
+      if (gen !== searchGen) return;
+      m.nameBlob = st.tightParts.join('\n');
+      m.nameOff = st.nameOff;
+      m.searchVisited = new Int32Array(m.names.length);
+      m.searchStamp = 0;
+      st.tightParts = null; st.tokenMap = null; st.vocabKeys = null;
+      m.searchReady = true; m.normReady = true; m.searchBuilding = false;
+      st.done = true; searchBuild = null;
+      var waiters = searchWaiters; searchWaiters = [];
+      for (var i = 0; i < waiters.length; i++) { try { waiters[i](); } catch (e) {} }
+      if (m.names.length !== st.n) {   // أصناف اتضافت أثناء البناء
+        m.searchReady = false; m.normReady = false;
+        setTimeout(function () { A.buildNormNames(false); }, 0);
+      }
+    }
+
+    function beginFill() {
+      var keys = st.vocabKeys = Array.from(st.tokenMap.keys());
+      var voff = new Uint32Array(keys.length + 1), poff = new Uint32Array(keys.length + 1);
+      var vp = 0, pp = 0;
+      for (var i = 0; i < keys.length; i++) {
+        voff[i] = vp; vp += keys[i].length + 1;
+        poff[i] = pp; pp += st.tokenMap.get(keys[i]).length;
+      }
+      voff[keys.length] = vp; poff[keys.length] = pp;
+      m.vocabBlob = keys.join('\n'); m.vocabOff = voff;
+      m.vocabPostOff = poff; m.vocabPost = new Int32Array(pp);
+      st.phase = 'fill';
+    }
+
+    st.step = function (forceSync) {
+      if (gen !== searchGen || st.done) { st.done = true; return; }
+      var deadline = Date.now() + 12;
+      if (st.phase === 'names') {
+        while (st.i < st.n) {
+          var end = Math.min(st.n, st.i + 2000);
+          for (; st.i < end; st.i++) {
+            var norm = A.normAr(m.names[st.i]);
+            var tight = norm.replace(/ /g, '');
+            st.tightParts.push(tight);
+            st.nameOff[st.i] = st.pos;
+            st.pos += tight.length + 1;
+            if (!norm) continue;
+            var toks = norm.split(' '), seen = [];
+            for (var t = 0; t < toks.length; t++) {
+              var tok = toks[t];
+              if (!tok || seen.indexOf(tok) >= 0) continue;
+              seen.push(tok);
+              var arr = st.tokenMap.get(tok);
+              if (!arr) { arr = []; st.tokenMap.set(tok, arr); }
+              arr.push(st.i); st.totalPost++;
+            }
+          }
+          if (!forceSync && Date.now() >= deadline) break;
+        }
+        if (st.i >= st.n) {
+          st.nameOff[st.n] = st.pos;
+          beginFill();
+        }
+      }
+      if (st.phase === 'fill') {
+        var keys = st.vocabKeys;
+        while (st.vocabIdx < keys.length) {
+          var endK = Math.min(keys.length, st.vocabIdx + 4000);
+          for (; st.vocabIdx < endK; st.vocabIdx++) {
+            var post = st.tokenMap.get(keys[st.vocabIdx]);
+            m.vocabPost.set(post, st.fillPos);
+            st.fillPos += post.length;
+          }
+          if (!forceSync && Date.now() >= deadline) break;
+        }
+        if (st.vocabIdx >= keys.length) { finish(); return; }
+      }
+      if (!forceSync && !st.done) setTimeout(function () { st.step(false); }, 0);
+    };
+
+    if (sync) { while (searchBuild && !st.done) st.step(true); }
+    else st.step(false);
   };
+  A.buildSearchIndex = A.buildNormNames;
 
   /* المطابقة: (١) كود الصنف (٢) الباركود (٣) بدون رقم التحقق */
   function pickIdx(v) {
@@ -1025,23 +1225,96 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return v[0];
   }
 
-  // ترتيب المطابقة المعتمد: (١) كود الصنف (٢) اسم الصنف (٣) الباركود
+  // رقم تحقق سليم؟ EAN-13 / UPC-A / EAN-8
+  function checkDigitValid(n) {
+    if (!/^\d+$/.test(n)) return false;
+    var i, sum = 0;
+    if (n.length === 13) return ean13Check(n.slice(0, 12)) === n.charAt(12);
+    if (n.length === 12) {           // UPC-A: أوزان 3,1 من الشمال على أول 11
+      for (i = 0; i < 11; i++) sum += (+n.charAt(i)) * (i % 2 ? 1 : 3);
+      return String((10 - (sum % 10)) % 10) === n.charAt(11);
+    }
+    if (n.length === 8) {            // EAN-8: أوزان 3,1 من الشمال على أول 7
+      for (i = 0; i < 7; i++) sum += (+n.charAt(i)) * (i % 2 ? 1 : 3);
+      return String((10 - (sum % 10)) % 10) === n.charAt(7);
+    }
+    return false;
+  }
+  A.checkDigitValid = checkDigitValid;
+
+  // اختيار مرشح تقريبي: لو أكتر من صنف مختلف بيشارك نفس البادئة ومفيش مورد يحسم،
+  // منقبلش التقريبي أصلًا — يروح لغير المتطابق بدل ما يدخل صنف غلط بصمت.
+  function approxPick(map, key) {
+    var v = map.get(key);
+    if (v === undefined) return null;
+    if (!Array.isArray(v)) return v;
+    var sup = A.supplier(), no = sup && sup.no, i;
+    if (no) {
+      var supHits = v.filter(function (idx) { return String(A.master.suppliers[idx] || '') === String(no); });
+      if (supHits.length === 1) return supHits[0];
+      if (supHits.length > 1) v = supHits;
+    }
+    var seenId = {}, first = v[0];
+    for (i = 0; i < v.length; i++) {
+      var it = A.itemAt(v[i]);
+      seenId[A.norm(it.barcode) + '|' + A.norm(it.code) + '|' + it.name] = 1;
+    }
+    return Object.keys(seenId).length === 1 ? first : null;
+  }
+
+  // باركود اتقرا برقم واحد غلط (OCR): نجرب كل تبديلات الرقم الواحد اللي تصلّح رقم التحقق،
+  // ونقبل بس لو النتيجة صنف واحد وحيد في الدليل — وإلا مفيش تخمين.
+  function oneDigitFix(n) {
+    if (!/^\d{12,13}$/.test(n) || checkDigitValid(n)) return null;
+    var m = A.master, found = {}, count = 0, pos, d;
+    for (pos = 0; pos < n.length; pos++) {
+      for (d = 0; d <= 9; d++) {
+        if (String(d) === n.charAt(pos)) continue;
+        var cand = n.slice(0, pos) + d + n.slice(pos + 1);
+        if (!checkDigitValid(cand) || !m.byBarcode.has(A.norm(cand))) continue;
+        var idx = approxPick(m.byBarcode, A.norm(cand));
+        if (idx === null) continue;
+        var it = A.itemAt(idx);
+        var idk = A.norm(it.barcode) + '|' + A.norm(it.code);
+        if (!found[idk]) { found[idk] = idx; count++; if (count > 1) return null; }
+      }
+    }
+    if (count !== 1) return null;
+    for (var k in found) return { item: A.itemAt(found[k]), how: 'باركود تقريبي مصحح' };
+    return null;
+  }
+
+  // ترتيب المطابقة: (١) تصحيح محفوظ من المستخدم (٢) كود دقيق (٣) باركود دقيق
+  // (٤) اسم (٥) تقريبي محروس (٦) تصحيح رقم واحد برقم التحقق
   A.match = function (raw) {
     var m = A.master;
     var n = A.norm(raw);
     if (!n) return null;
+
+    var corr = correctionHit(n);
+    if (corr) return corr;
+
     if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
-    if (n.length > 7 && m.byCode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byCode.get(n.slice(0, -1)))), how: 'كود تقريبي' };
+    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
 
     // الاسم: بنجربها بس لما النص فيه حروف (مش رقم)
     if (/[^\d\s]/.test(String(raw)) && m.loaded) {
-      var byName = A.searchByName(raw, 1);
+      var byName = A.searchByName(raw, 1, { noSync: true });
       if (byName.length) return { item: byName[0], how: 'اسم الصنف' };
     }
 
-    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
-    if (n.length > 7 && m.byBarcode.has(n.slice(0, -1))) return { item: A.itemAt(pickIdx(m.byBarcode.get(n.slice(0, -1)))), how: 'باركود تقريبي' };
-    return null;
+    if (n.length > 7) {
+      var ci = approxPick(m.byCode, n.slice(0, -1));
+      if (ci !== null && ci !== undefined) return { item: A.itemAt(ci), how: 'كود تقريبي' };
+      // باركود برقم تحقق سليم ومش في الدليل = صنف مش عندنا غالبًا،
+      // حذف آخر رقم ساعتها ممكن يلزقه في صنف تاني — منعملش تقريبي.
+      if (!checkDigitValid(n)) {
+        var bi = approxPick(m.byBarcode, n.slice(0, -1));
+        if (bi !== null && bi !== undefined) return { item: A.itemAt(bi), how: 'باركود تقريبي' };
+      }
+    }
+
+    return oneDigitFix(n);
   };
 
   // مطابقة بكود الصنف بس
@@ -1053,48 +1326,209 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return null;
   };
 
-  A.searchByName = function (q, limit) {
-    limit = limit || 5;
-    var m = A.master;
-    if (!m.normReady) A.buildNormNames(true);
-    var tight = A.normAr(q).replace(/ /g, '');
-    if (tight.length < 2) return [];
-    var parts = A.normAr(q).split(' ').filter(function (t) { return t.length > 0; });
-    var toks = parts.length > 1 ? parts : [tight];
+  // مطابقة دقيقة لحظية للبحث أثناء الكتابة: تصحيح محفوظ / كود / باركود — بدون بحث اسم
+  A.exactMatch = function (raw) {
+    var n = A.norm(raw), m = A.master;
+    if (!n) return null;
+    var corr = correctionHit(n);
+    if (corr) return corr;
+    if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
+    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
+    return null;
+  };
 
-    var best = [];
-    var NN = m.normNames, n = NN.length;
+  function vocabMatches(seed) {
+    var m = A.master, ids = [], est = 0, id = 0, lastId = -1;
+    var p = m.vocabBlob.indexOf(seed);
+    while (p >= 0) {
+      while (id + 1 < m.vocabOff.length && m.vocabOff[id + 1] <= p) id++;
+      if (id !== lastId) {
+        lastId = id; ids.push(id);
+        est += m.vocabPostOff[id + 1] - m.vocabPostOff[id];
+      }
+      p = m.vocabBlob.indexOf(seed, p + 1);
+    }
+    return { ids: ids, est: est };
+  }
+  A._searchAsyncThreshold = 30000;
+
+  A.searchByName = function (q, limit, opts) {
+    limit = limit || 5;
+    opts = opts || {};
+    var m = A.master;
+    if (!m.searchReady) {
+      if (opts.noSync) return [];
+      A.buildNormNames(true);
+      if (!m.searchReady) return [];
+    }
+    var normQ = A.normAr(q);
+    var tight = normQ.replace(/ /g, '');
+    if (tight.length < 2) return [];
+    var parts = normQ.split(' ').filter(function (t) { return t.length > 0; });
+    var toks = parts.length > 1 ? parts : [tight];
     var curSup = A.supplier();
     var supNo = curSup && curSup.no ? String(curSup.no) : '';
-    for (var i = 0; i < n; i++) {
-      var s = NN[i];
-      if (!s) continue;
-      var score = 0, ok = true, p;
-      if (toks.length > 1) {
-        for (var t = 0; t < toks.length; t++) {
-          p = s.indexOf(toks[t]);
-          if (p < 0) { ok = false; break; }
+    var best = [];
+
+    function consider(i, knownP) {
+      var start = m.nameOff[i], end = m.nameOff[i + 1] - 1;
+      if (end <= start) return;
+      var score = 0, p, t, nameLen = end - start;
+      if (toks.length === 1) {
+        // المرشح جاي من كلمة تحتوي الاستعلام، فالموضع جوه الاسم مضمون — من غير slice
+        p = knownP !== undefined ? knownP : m.nameBlob.indexOf(tight, start) - start;
+        if (p < 0 || p >= nameLen) return;
+        score = 6 + (p === 0 ? 6 : (p <= 3 ? 3 : 1));
+      } else {
+        var name = m.nameBlob.slice(start, end);
+        for (t = 0; t < toks.length; t++) {
+          p = name.indexOf(toks[t]);
+          if (p < 0) return;
           score += (p === 0 ? 4 : (p <= 3 ? 2 : 1));
         }
-        if (ok && s.indexOf(tight) >= 0) score += 6;
-      } else {
-        p = s.indexOf(tight);
-        if (p < 0) ok = false;
-        else score = 6 + (p === 0 ? 6 : (p <= 3 ? 3 : 1));
+        if (name.indexOf(tight) >= 0) score += 6;
       }
-      if (!ok) continue;
-      score += Math.max(0, 6 - Math.min(6, s.length / 8));
-      // ترجيح المورد: أصناف المورد المختار تطلع الأول
+      score += Math.max(0, 6 - Math.min(6, nameLen / 8));
       if (supNo && String(m.suppliers[i] || '') === supNo) score += 8;
       if (best.length < limit) {
         best.push({ score: score, i: i });
-        best.sort(function (a, b) { return b.score - a.score; });
-      } else if (score > best[limit - 1].score) {
-        best[limit - 1] = { score: score, i: i };
-        best.sort(function (a, b) { return b.score - a.score; });
+        best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+      } else {
+        var last = best[limit - 1];
+        if (score > last.score || (score === last.score && i < last.i)) {
+          best[limit - 1] = { score: score, i: i };
+          best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+        }
       }
     }
-    return best.map(function (b) { return A.itemAt(b.i); });
+
+    // نبدأ من أندر كلمة في الاستعلام (كلمات القاموس التي تحتويها)
+    var seedInfo = null;
+    for (var ti = 0; ti < toks.length; ti++) {
+      var info = vocabMatches(toks[ti]);
+      if (!seedInfo || info.est < seedInfo.est) seedInfo = info;
+      if (seedInfo.est === 0) break;
+    }
+
+    var stamp = ++m.searchStamp;
+    if (stamp >= 2147483647) { m.searchVisited.fill(0); m.searchStamp = stamp = 1; }
+    if (toks.length === 1 && seedInfo && seedInfo.est > 30000) {
+      // استعلام قصير شائع جدًا (مثل «ال»): مسح مواضع النص المجمّع بحساب مباشر
+      // (موضع + طول اسم + ترجيح مورد) بدل مئات آلاف المرشحين عبر فهرس الكلمات.
+      var cp = m.nameBlob.indexOf(tight), cItem = 0;
+      var visited = m.searchVisited, offs = m.nameOff, sups = m.suppliers;
+      while (cp >= 0) {
+        while (cItem + 1 < offs.length && offs[cItem + 1] <= cp) cItem++;
+        if (visited[cItem] !== stamp) {
+          visited[cItem] = stamp;
+          var cStart = offs[cItem], cLen = offs[cItem + 1] - 1 - cStart, cP = cp - cStart;
+          if (cLen > 0 && cP < cLen) {
+            var cScore = 6 + (cP === 0 ? 6 : (cP <= 3 ? 3 : 1))
+              + Math.max(0, 6 - Math.min(6, cLen / 8))
+              + (supNo && sups[cItem] == supNo ? 8 : 0);
+            if (best.length < limit) {
+              best.push({ score: cScore, i: cItem });
+              best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+            } else {
+              var cLast = best[limit - 1];
+              if (cScore > cLast.score || (cScore === cLast.score && cItem < cLast.i)) {
+                best[limit - 1] = { score: cScore, i: cItem };
+                best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+              }
+            }
+          }
+        }
+        cp = m.nameBlob.indexOf(tight, cp + 1);
+      }
+    } else if (seedInfo && seedInfo.est > 0) {
+      for (var vi = 0; vi < seedInfo.ids.length; vi++) {
+        var vid = seedInfo.ids[vi];
+        for (var pi = m.vocabPostOff[vid]; pi < m.vocabPostOff[vid + 1]; pi++) {
+          var idx = m.vocabPost[pi];
+          if (m.searchVisited[idx] === stamp) continue;
+          m.searchVisited[idx] = stamp;
+          consider(idx);
+        }
+      }
+    }
+
+    // احتياطي: استعلام ملزوق يعبر حدود الكلمات (مثل «لمارمانجو») لا تلتقطه كلمة واحدة.
+    // يعمل فقط لو النتائج قليلة والاستعلام طويل كفاية، حتى لا يبطئ الكتابة العادية.
+    if (best.length < limit && tight.length >= 4) {
+      var bp = m.nameBlob.indexOf(tight), item = 0;
+      while (bp >= 0) {
+        while (item + 1 < m.nameOff.length && m.nameOff[item + 1] <= bp) item++;
+        if (m.searchVisited[item] !== stamp) {
+          m.searchVisited[item] = stamp;
+          consider(item, toks.length === 1 ? bp - m.nameOff[item] : undefined);
+        }
+        bp = m.nameBlob.indexOf(tight, bp + 1);
+      }
+    }
+
+    return best.map(function (b) {
+      var it = A.itemAt(b.i);
+      it.idx = b.i;
+      return it;
+    });
+  };
+
+
+  /* بحث اسم غير حاجب للاستعلامات القصيرة الشائعة جدًا: النتائج الجزئية تطلع أول بأول
+     على دفعات بميزانية زمنية، والكتابة الجديدة تلغي البحث القديم. باقي الاستعلامات فورية. */
+  A.searchByNameAsync = function (q, limit, cb) {
+    limit = limit || 5;
+    var m = A.master;
+    if (!m.searchReady) { cb([], true); return function () {}; }
+    var normQ = A.normAr(q), tight = normQ.replace(/ /g, '');
+    var parts = normQ.split(' ').filter(function (t) { return t.length > 0; });
+    var toks = parts.length > 1 ? parts : [tight];
+    if (tight.length < 2 || toks.length !== 1 || vocabMatches(tight).est <= A._searchAsyncThreshold) {
+      cb(A.searchByName(q, limit, { noSync: true }), true);
+      return function () {};
+    }
+    var curSup = A.supplier(), supNo = curSup && curSup.no ? String(curSup.no) : '';
+    var best = [], cancelled = false;
+    var stamp = 1;
+    var cp = m.nameBlob.indexOf(tight), cItem = 0;
+    // visited خاصة بالبحث ده حتى لا يتداخل مع بحث متزامن آخر
+    var visited = new Uint8Array(m.names.length), offs = m.nameOff, sups = m.suppliers;
+    function emit(done) {
+      cb(best.map(function (b) { var it = A.itemAt(b.i); it.idx = b.i; return it; }), done);
+    }
+    function step() {
+      if (cancelled) return;
+      var deadline = Date.now() + 12;
+      while (cp >= 0) {
+        while (cItem + 1 < offs.length && offs[cItem + 1] <= cp) cItem++;
+        if (visited[cItem] !== stamp) {
+          visited[cItem] = stamp;
+          var cStart = offs[cItem], cLen = offs[cItem + 1] - 1 - cStart, cP = cp - cStart;
+          if (cLen > 0 && cP < cLen) {
+            var cScore = 6 + (cP === 0 ? 6 : (cP <= 3 ? 3 : 1))
+              + Math.max(0, 6 - Math.min(6, cLen / 8))
+              + (supNo && sups[cItem] == supNo ? 8 : 0);
+            if (best.length < limit) {
+              best.push({ score: cScore, i: cItem });
+              best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+            } else {
+              var cLast = best[limit - 1];
+              if (cScore > cLast.score || (cScore === cLast.score && cItem < cLast.i)) {
+                best[limit - 1] = { score: cScore, i: cItem };
+                best.sort(function (a, b) { return (b.score - a.score) || (a.i - b.i); });
+              }
+            }
+          }
+        }
+        cp = m.nameBlob.indexOf(tight, cp + 1);
+        if ((cItem & 1023) === 0 && Date.now() >= deadline) break;
+      }
+      if (cp < 0) { emit(true); return; }
+      emit(false);
+      setTimeout(step, 0);
+    }
+    setTimeout(step, 0);
+    return function () { cancelled = true; };
   };
 
   /* ================= الأسطر ================= */
@@ -1168,6 +1602,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     for (var i = 0; i < lines.length; i++) {
       var L = lines[i];
       if (L.id === lineId) {
+        // لو السطر كان غير متطابق/محتاج مراجعة، اختيار المستخدم ده تصحيح نتعلم منه
+        if (L.raw && (!L.matched || L.review)) A.learnCorrection(L.raw, item);
         L.matched = true; L.how = 'اختيار يدوي'; L.review = false;
         L.name = item.name; L.barcode = item.barcode; L.code = item.code;
         L.unit = item.unit; L.supplier = item.supplier;
@@ -1346,6 +1782,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   var seen = {};   // باركود -> آخر مرة اتقرا
   var tickCount = 0, fineTick = true;
   var visible = {};   // الباركودات اللي ظاهرة دلوقتي في الكادر
+  var pending = {};   // قراءة لسه محتاجة تأكيد من لقطة تانية قبل ما تتضاف
 
   function initReader() {
     var ZX = window.ZXing;
@@ -1401,6 +1838,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       lastTick = 0;
       seen = {};
       visible = {};
+      pending = {};
       rafId = requestAnimationFrame(loop);
       status('شغالة');
       return true;
@@ -1477,9 +1915,9 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     function push(t) {
       if (!t) return;
       var k = A.norm(t);
-      if (!k || seenHere[k]) return;
-      seenHere[k] = 1;
-      found.push(t);
+      if (!k) return;
+      seenHere[k] = (seenHere[k] || 0) + 1;   // عدد الخلايا اللي أكدت نفس القراءة
+      if (seenHere[k] === 1) found.push(t);
     }
 
     push(decodeImg(grabFrame(src, vw, vh, 0, 0), hints));
@@ -1496,6 +1934,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         push(decodeImg(grabFrame(src, cw, ch, gx, gy, 9999, CFG.gridScale), hintsFast));
       }
     }
+    S.lastCounts = seenHere;
     return found;
   }
   S.readAll = readAll;
@@ -1604,12 +2043,22 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
             if (visible[k].miss >= CFG.graceTicks) delete visible[k];
           } else visible[k].miss = 0;
         }
+        // إجماع: القراءة تتقبل فورًا لو أكتر من خلية أكدتها في نفس اللقطة،
+        // أو لو اتقرت تاني في لقطة لاحقة. قراءة وحيدة عابرة (غلطة فك) ما تتضافش.
+        for (k in pending) {
+          if (!cur[k]) { pending[k].miss++; if (pending[k].miss >= CFG.graceTicks) delete pending[k]; }
+        }
         for (k in cur) {
-          if (!visible[k]) {
+          if (visible[k]) { seen[k] = now; continue; }
+          var strong = S.lastCounts && S.lastCounts[k] >= 2;
+          if (strong || pending[k]) {
+            delete pending[k];
             visible[k] = { miss: 0 };
             if (!seen[k] || now - seen[k] > CFG.perCodeCooldownMs) fresh.push(cur[k]);
+            seen[k] = now;
+          } else {
+            pending[k] = { miss: 0 };
           }
-          seen[k] = now;
         }
         if (fresh.length) {
           S.lastBurstCount = fresh.length;
@@ -1652,6 +2101,181 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, ms || 1900);
   };
+
+
+  /* ---------------- بطاقة النتيجة الفورية ----------------
+     بمجرد المسح/الإضافة تطلع بيانات الصنف كاملة على طول، من غير ما توقف المسح المتتالي. */
+  var instantState = { lineId: '', deleted: null, undoIndex: -1, summary: null, timer: 0 };
+  function supplierLabel(no) {
+    if (!no) return '—';
+    var nm = A.supplierName ? A.supplierName(no) : '';
+    return nm ? (no + ' — ' + nm) : String(no);
+  }
+  function money(v) { return isFinite(v) ? A.fmt(v) : '—'; }
+  function instantGrid(d) {
+    return '<div class="instant-grid">'
+      + '<div><span>كود الصنف</span><b class="num">' + A.esc(d.code || '—') + '</b></div>'
+      + '<div><span>الباركود</span><b class="num">' + A.esc(d.barcode || d.raw || '—') + '</b></div>'
+      + '<div><span>المورد</span><b>' + A.esc(supplierLabel(d.supplier)) + '</b></div>'
+      + '<div><span>الوحدة</span><b>' + A.esc(d.unit || '—') + '</b></div>'
+      + '<div><span>التكلفة</span><b>' + money(d.cost) + '</b></div>'
+      + '<div><span>سعر البيع</span><b>' + money(d.price) + '</b></div>'
+      + '</div>';
+  }
+  A.instantItemHTML = function (item, how) {
+    return '<div class="instant-kicker">✓ ' + A.esc(how || 'مطابقة فورية') + '</div>'
+      + '<div class="instant-name">' + A.esc(item.name || '—') + '</div>'
+      + instantGrid(item);
+  };
+  function lineBadges(L) {
+    var bits = [];
+    if (!L.matched) bits.push('<span class="danger">مش في الدليل</span>');
+    else if (L.how) bits.push('<span>' + A.esc(L.how) + '</span>');
+    if (L.review) bits.push('<span class="review">راجعني</span>');
+    if (A.isMismatch(L)) bits.push('<span class="danger">مورد مختلف</span>');
+    var dm = A.duplicateMap();
+    var dupN = dm.get(A.lineKey(L)) || 0;
+    if (dupN > 1) bits.push('<span class="review">متكرر (' + dupN + ')</span>');
+    return bits.length ? '<div class="instant-badges">' + bits.join('') + '</div>' : '';
+  }
+  function instantTimer(ms) {
+    clearTimeout(instantState.timer);
+    instantState.timer = setTimeout(function () { A.hideInstant(); }, ms || 7000);
+  }
+  A.hideInstant = function () {
+    var el = $('instantCard');
+    if (el) el.hidden = true;
+    clearTimeout(instantState.timer);
+  };
+  function findLine(id) {
+    var lines = A.lines();
+    for (var i = 0; i < lines.length; i++) if (lines[i].id === id) return lines[i];
+    return null;
+  }
+  A.showInstant = function (line, opts) {
+    if (!line) return;
+    opts = opts || {};
+    instantState = { lineId: line.id, deleted: null, undoIndex: -1, summary: null, timer: instantState.timer };
+    var el = $('instantCard');
+    if (!el) return;
+    el.className = 'instant-card' + (!line.matched ? ' bad' : (line.review || A.isMismatch(line) ? ' warn' : ''));
+    el.innerHTML = '<div class="instant-head"><span class="instant-kicker">'
+      + A.esc(opts.title || (line.matched ? '✓ اتضاف — بيانات الصنف' : '⚠ اتقرا ومش في الدليل'))
+      + '</span><button class="instant-close" data-instant="close" aria-label="إغلاق">✕</button></div>'
+      + '<div class="instant-name">' + A.esc(line.matched ? line.name : (line.raw || 'صنف غير متطابق')) + '</div>'
+      + instantGrid(line)
+      + lineBadges(line)
+      + (opts.note ? '<div class="instant-summary">' + A.esc(opts.note) + '</div>' : '')
+      + '<div class="instant-actions">'
+      + '<div class="instant-qty"><button data-instant="minus" aria-label="تقليل الكمية"' + (line.qty <= 1 ? ' disabled' : '') + '>−</button>'
+      + '<b>' + line.qty + '</b><button data-instant="plus" aria-label="زيادة الكمية">+</button></div>'
+      + '<span class="sp"></span>'
+      + (!line.matched ? '<button class="instant-act primary" data-instant="choose">اختار الصنف</button>' : '')
+      + '<button class="instant-act danger" data-instant="del">حذف</button>'
+      + '</div>';
+    el.hidden = false;
+    instantTimer(opts.ms || 7000);
+  };
+  A.showInstantSummary = function (lines, opts) {
+    opts = opts || {};
+    lines = lines || [];
+    if (lines.length === 1 && !opts.forceSummary) { A.showInstant(lines[0], opts); return; }
+    instantState = { lineId: lines.length ? lines[lines.length - 1].id : '', deleted: null, undoIndex: -1,
+      summary: { lines: lines.slice(), opts: opts }, timer: instantState.timer };
+    var el = $('instantCard');
+    if (!el) return;
+    var matched = 0, review = 0, mism = 0, i, L;
+    for (i = 0; i < lines.length; i++) {
+      L = lines[i];
+      if (L.matched) matched++;
+      if (L.review) review++;
+      if (A.isMismatch(L)) mism++;
+    }
+    var unmatchedN = (opts.unmatched || []).length;
+    var last = lines.length ? lines[lines.length - 1] : null;
+    el.className = 'instant-card' + (unmatchedN || matched < lines.length ? ' warn' : '');
+    var html = '<div class="instant-head"><span class="instant-kicker">'
+      + A.esc(opts.title || '✓ نتيجة القراءة') + '</span>'
+      + '<button class="instant-close" data-instant="close" aria-label="إغلاق">✕</button></div>'
+      + '<div class="instant-summary">اتضاف ' + lines.length + ' صنف · متطابق ' + matched
+      + (lines.length - matched ? ' · غير متطابق ' + (lines.length - matched) : '')
+      + (review ? ' · راجعني ' + review : '')
+      + (mism ? ' · مورد مختلف ' + mism : '')
+      + (unmatchedN ? ' · أرقام من الورقة مش في الدليل ' + unmatchedN : '')
+      + '</div>'
+      + (opts.note ? '<div class="instant-summary">' + A.esc(opts.note) + '</div>' : '');
+    if (last) {
+      html += '<div class="instant-name">' + A.esc(last.matched ? last.name : (last.raw || 'صنف غير متطابق')) + '</div>'
+        + instantGrid(last) + lineBadges(last);
+    }
+    if (lines.length > 1) {
+      html += '<div class="instant-mini">' + lines.slice(-6).map(function (x) {
+        return '<div><span>' + A.esc(x.matched ? x.name : (x.raw || 'غير متطابق')) + '</span>'
+          + '<span>' + A.esc(x.code || x.barcode || '') + ' · كمية ' + x.qty
+          + (isFinite(x.cost) ? ' · ' + A.fmt(x.cost) : '') + '</span></div>';
+      }).join('') + '</div>';
+    }
+    html += '<div class="instant-actions">';
+    if (last) {
+      html += '<div class="instant-qty"><button data-instant="minus" aria-label="تقليل كمية آخر صنف"' + (last.qty <= 1 ? ' disabled' : '') + '>−</button>'
+        + '<b>' + last.qty + '</b><button data-instant="plus" aria-label="زيادة كمية آخر صنف">+</button></div>';
+    }
+    html += '<span class="sp"></span>'
+      + (unmatchedN && opts.reviewCb ? '<button class="instant-act primary" data-instant="review">مراجعة غير المتطابق (' + unmatchedN + ')</button>' : '')
+      + (last ? '<button class="instant-act danger" data-instant="del">حذف آخر صنف</button>' : '')
+      + '</div>';
+    el.innerHTML = html;
+    el.hidden = false;
+    instantTimer(opts.ms || 9000);
+  };
+  function bindInstant() {
+    var el = $('instantCard');
+    if (!el) return;
+    el.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-instant]');
+      if (!b) return;
+      var act = b.getAttribute('data-instant');
+      if (act === 'close') { A.hideInstant(); return; }
+      if (act === 'review') {
+        var cb = instantState.summary && instantState.summary.opts.reviewCb;
+        A.hideInstant();
+        if (cb) cb();
+        return;
+      }
+      if (act === 'undo' && instantState.deleted) {
+        var lines = A.lines();
+        var at = Math.max(0, Math.min(instantState.undoIndex, lines.length));
+        lines.splice(at, 0, instantState.deleted);
+        var restored = instantState.deleted;
+        A.saveState(); A.ui.render(); A.showInstant(restored, { title: '↩ رجع الصنف' });
+        return;
+      }
+      var L = findLine(instantState.lineId);
+      if (!L) { A.hideInstant(); return; }
+      if (act === 'choose') { A.hideInstant(); A.sheets.editLine(L); return; }
+      if (act === 'plus' || act === 'minus') {
+        A.setQty(L.id, L.qty + (act === 'plus' ? 1 : -1));
+        A.ui.render();
+        if (instantState.summary) A.showInstantSummary(instantState.summary.lines, instantState.summary.opts);
+        else A.showInstant(L);
+        return;
+      }
+      if (act === 'del') {
+        var all = A.lines(), idx = all.indexOf(L);
+        instantState.deleted = JSON.parse(JSON.stringify(L));
+        instantState.undoIndex = idx;
+        A.deleteLine(L.id); A.ui.render();
+        el.className = 'instant-card warn';
+        el.innerHTML = '<div class="instant-head"><span class="instant-kicker">اتحذف</span>'
+          + '<button class="instant-close" data-instant="close" aria-label="إغلاق">✕</button></div>'
+          + '<div class="instant-name">' + A.esc(L.matched ? L.name : (L.raw || '')) + '</div>'
+          + '<div class="instant-actions"><span class="sp"></span>'
+          + '<button class="instant-act primary" data-instant="undo">تراجع</button></div>';
+        el.hidden = false;
+        instantTimer(7000);
+      }
+    });
+  }
 
   // لصق من الكليبورد: بياخد أول رقم (٤ خانات وأكثر) من النص المنسوخ، وإلا النص كله
   A.pasteFromClipboard = function (cb) {
@@ -1753,7 +2377,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     masterChip: function () {
       var c = $('masterChip');
       if (A.master.loaded && A.master.count > 0) {
-        c.textContent = 'الدليل ✓ ' + (A.master.count >= 1000 ? Math.round(A.master.count/1000) + 'k' : A.master.count);
+        c.textContent = 'الدليل ✓ ' + (A.master.count >= 1000 ? Math.round(A.master.count/1000) + 'k' : A.master.count)
+          + (A.master.searchReady ? '' : ' · بحث الاسم بيجهز…');
         c.className = 'st-master ok';
       } else {
         c.textContent = 'الدليل ✗';
@@ -1861,22 +2486,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     A.showBurst(added.length);
     A.beep(added.length > 1 || added[0].matched);
 
-    var dm = A.duplicateMap();
-    for (var k = 0; k < added.length; k++) {
-      if (!added[k].matched) mism++;
-      if ((dm.get(A.lineKey(added[k])) || 0) > 1) dupN++;
-    }
-    if (added.length > 1) {
-      A.toast('اتقرا ' + added.length + ' باركودات' + (mism ? ' · ' + mism + ' مش في الدليل' : '') + (dupN ? ' · ' + dupN + ' متكرر' : ''), 2600);
-    } else if (!added[0].matched) A.toast('مش في الدليل — دوس على السطر تختار الصنف', 2600);
-    else if (A.isMismatch(added[0])) A.toast('⚠ مورد مختلف! الصنف للمورد ' + added[0].supplier, 3000);
-    else if (dupN) A.toast('⚠ متكرر — ' + added[0].name, 2200);
-    else A.toast(added[0].name, 1200);
+    A.showInstantSummary(added, { title: added.length > 1 ? '✓ اتقرا ' + added.length + ' باركودات' : undefined });
   };
 
   A.handleScan = function (text) {
     var res = A.addScan(text);
-    if (!res.added) return;
+    if (!res.added) return null;
     var L = res.line;
     var mism = A.isMismatch(L);
     var dm = A.duplicateMap();
@@ -1884,11 +2499,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     A.beep(L.matched && !mism && dupN < 2);
     A.ui.render();
     A.ui.flash(L.id);
-
-    if (!L.matched) A.toast('مش في الدليل — دوس على السطر تختار الصنف', 2600);
-    else if (dupN > 1) A.toast('⚠ متكرر (' + dupN + ') — ' + L.name, 2600);
-    else if (mism) A.toast('⚠ مورد مختلف! الصنف ده للمورد ' + L.supplier + ' مش ' + A.supplier().no, 3200);
-    else A.toast(L.name, 1200);
+    A.showInstant(L);
+    return L;
   };
 
   /* ---------------- صورة ثابتة ---------------- */
@@ -1906,7 +2518,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     photoBusy = true;
     A.scan.pause();
     busy(true, label || 'بقرا الصورة…');
-    var addedKeys = {}, added = 0, ocrRes = null, nOcr = 0, supNote = '';
+    var addedKeys = {}, added = 0, addedLines = [], ocrRes = null, nOcr = 0, supNote = '';
     try {
       await new Promise(function (r) { setTimeout(r, 60); });
       var canvas = await getCanvas();
@@ -1915,7 +2527,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       var texts = A.scan.scanCanvas(canvas) || [];
       for (var i = 0; i < texts.length; i++) {
         var res = A.addScan(texts[i]);
-        if (res.added) { added++; addedKeys[A.lineKey(res.line)] = 1; }
+        if (res.added) { added++; addedLines.push(res.line); addedKeys[A.lineKey(res.line)] = 1; }
       }
 
       // (٢) OCR للورقة المطبوعة
@@ -1968,10 +2580,10 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
             var it = parsed.items[j];
             var k = 'm:' + A.norm(it.item.barcode || it.item.code);
             if (addedKeys[k]) continue;
-            A.addItemLine(it.item, 1, {
+            addedLines.push(A.addItemLine(it.item, 1, {
               review: weak || it.via !== 'كود الصنف',
               how: 'ورقة: ' + it.via
-            });
+            }));
             addedKeys[k] = 1;
             added++;
             nOcr++;
@@ -1990,8 +2602,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         var cm0 = $('camMsg');
         if (cm0) cm0.textContent = 'آخر قراية: صفر صنف — قرّب من الجدول وصوّر تاني';
         if (ocrRes && ocrRes.unmatched.length) {
-          A.toast('مفيش ولا صنف اتطابق — ' + ocrRes.unmatched.length + ' رقم اتقرا ومش في الدليل. اختار اللي تعرفه', 4200);
-          A.sheets.unmatched(ocrRes.unmatched);
+          A.showInstantSummary([], {
+            title: '⚠ مفيش ولا صنف اتطابق',
+            note: ocrRes.unmatched.length + ' رقم اتقرا ومش في الدليل — اختار اللي تعرفه',
+            unmatched: ocrRes.unmatched,
+            reviewCb: function () { A.sheets.unmatched(ocrRes.unmatched); }
+          });
         } else {
           var reason = A.master.loaded
             ? 'مفيش أرقام واضحة — قرّب من الجدول بحيث ياخد الشاشة كلها وصوّر تاني'
@@ -2013,7 +2629,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         }
         if (longOnly.length && !codeLike.length) msg += ' · ' + longOnly.length + ' رقم طويل اتجاهل';
         if (supNote) msg += ' · ' + supNote;
-        A.toast(msg || ('اتقرا ' + added + ' صنف'), 4400);
+        var summaryNote = msg || ('اتقرا ' + added + ' صنف');
 
         // سطر ثابت تحت الكاميرا: العدد اللي اتقرا من الورقة
         var cm = $('camMsg');
@@ -2023,7 +2639,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
             : 'آخر قراية: ' + ocrRes.rowsMatched + ' من ' + ocrRes.rows + ' — كمّل الباقي بالإدخال بالكود';
         }
 
-        if (codeLike.length) A.sheets.unmatched(ocrRes.unmatched);
+        A.showInstantSummary(addedLines, {
+          title: '✓ نتيجة قراءة الصورة',
+          note: summaryNote,
+          unmatched: codeLike.length ? ocrRes.unmatched : [],
+          reviewCb: codeLike.length ? function () { A.sheets.unmatched(ocrRes.unmatched); } : null
+        });
       }
     } catch (e) {
       busy(false);
@@ -2111,6 +2732,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   }
 
   A.initUI = function () {
+    bindInstant();
+    if (A.whenSearchReady) A.whenSearchReady(function () { A.ui.masterChip(); });
     bindList();
     bindBars();
     A.scan.onBurst = A.handleBurst;
@@ -2134,6 +2757,79 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   function $(id) { return document.getElementById(id); }
 
   A.sheets = A.sheets || {};
+
+
+  /* ---------- بحث فوري: الدقيق يطلع لحظيًا، ونتائج الاسم تلحقه من غير debounce ---------- */
+  function resultHTML(it, i, how) {
+    var bits = [];
+    if (how) bits.push(how);
+    if (isFinite(it.cost)) bits.push('تكلفة ' + A.fmt(it.cost));
+    if (isFinite(it.price)) bits.push('بيع ' + A.fmt(it.price));
+    var sup = it.supplier ? (it.supplier + (A.supplierName(it.supplier) ? ' — ' + A.supplierName(it.supplier) : '')) : '—';
+    return '<button class="pick" data-i="' + i + '">'
+      + '<div class="pick-main">'
+      + '<div class="pick-name">' + A.esc(it.name) + '</div>'
+      + '<div class="pick-meta">كود <span class="num">' + A.esc(it.code || '—') + '</span>'
+      + ' · باركود <span class="num">' + A.esc(it.barcode || '—') + '</span>'
+      + ' · مورد ' + A.esc(sup) + ' · وحدة ' + A.esc(it.unit || '—') + '</div>'
+      + (bits.length ? '<div class="pick-meta">' + A.esc(bits.join(' · ')) + '</div>' : '')
+      + '</div></button>';
+  }
+  function bindInstantSearch(q, listEl, opts) {
+    opts = opts || {};
+    var limit = opts.limit || 6, token = 0, current = [], cancelSearch = null;
+    function render(res, note) {
+      current = res;
+      if (!res.length && !note) {
+        listEl.innerHTML = '<div class="sheet-sub">' + A.esc(opts.emptyText || 'مفيش نتائج — جرّب كلمة أقل') + '</div>';
+        return;
+      }
+      listEl.innerHTML = res.map(function (r, i) { return resultHTML(r.item || r, i, r.how || ''); }).join('')
+        + (note ? '<div class="sheet-sub" style="margin-top:8px">' + A.esc(note) + '</div>' : '');
+    }
+    listEl.addEventListener('click', function (ev) {
+      var el = ev.target.closest('.pick[data-i]');
+      if (!el) return;
+      var r = current[+el.getAttribute('data-i')];
+      if (r && opts.onPick) opts.onPick(r.item || r, r.how || '');
+    });
+    q.addEventListener('input', function () {
+      var my = ++token;
+      if (cancelSearch) { cancelSearch(); cancelSearch = null; }
+      var v = q.value.trim();
+      if (v.length < 2) { listEl.innerHTML = ''; current = []; return; }
+      // (١) المطابقة الدقيقة/التقريبية بالرقم تظهر في نفس اللحظة
+      var exact = null;
+      if (/^[0-9]+$/.test(v)) exact = A.match(v);
+      else exact = A.exactMatch ? A.exactMatch(v) : null;
+      var exactList = exact ? [{ item: exact.item, how: exact.how }] : [];
+      if (exactList.length) render(exactList, A.master.searchReady ? '' : 'بحث الاسم بيجهز…');
+      // (٢) بحث الاسم في أقرب فرصة رسم، وأي كتابة جديدة تلغي اللي قبلها
+      setTimeout(function () {
+        if (my !== token) return;
+        if (!A.master.searchReady) {
+          if (!exactList.length) render([], 'بحث الاسم بيجهز… المطابقة بالكود/الباركود شغالة على طول');
+          if (A.whenSearchReady) A.whenSearchReady(function () {
+            if (my === token) q.dispatchEvent(new Event('input'));
+          });
+          return;
+        }
+        cancelSearch = A.searchByNameAsync(v, limit, function (byName, done) {
+          if (my !== token) return;
+          var seen = {}, merged = exactList.slice();
+          if (exact) seen[(exact.item.idx !== undefined ? 'i' + exact.item.idx : exact.item.barcode + '|' + exact.item.code + '|' + exact.item.name)] = 1;
+          for (var i = 0; i < byName.length && merged.length < limit; i++) {
+            var key = byName[i].idx !== undefined ? 'i' + byName[i].idx : byName[i].barcode + '|' + byName[i].code + '|' + byName[i].name;
+            if (seen[key]) continue;
+            seen[key] = 1;
+            merged.push({ item: byName[i], how: '' });
+          }
+          render(merged, done ? '' : 'بيكمّل بحث…');
+        });
+      }, 0);
+    });
+    return { show: function (res) { render(res.map(function (it) { return { item: it, how: '' }; })); } };
+  }
 
   /* ---------- كيبورد رقمي ---------- */
   A.keypad = function (opts) {
@@ -2190,46 +2886,26 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
       function renderBody() {
         if (tab === 'name') {
-          body.innerHTML = '<input class="search-in" id="mQ" placeholder="اكتب جزء من اسم الصنف…" autocomplete="off">'
+          body.innerHTML = '<input class="search-in" id="mQ" placeholder="ابحث بالاسم أو الكود أو الباركود…" autocomplete="off">'
             + '<div class="list-pick" id="mList" style="margin-top:10px"></div>';
           var q = body.querySelector('#mQ'), listEl = body.querySelector('#mList');
-          var timer = 0;
-          q.addEventListener('input', function () {
-            clearTimeout(timer);
-            var v = q.value.trim();
-            if (v.length < 2) { listEl.innerHTML = ''; return; }
-            timer = setTimeout(function () { show(A.searchByName(v, 6)); }, 200);
+          bindInstantSearch(q, listEl, {
+            limit: 6,
+            onPick: function (item) {
+              var line = A.addItemLine(item, 1, { review: true });
+              A.ui.render();
+              A.showInstant(line);
+              q.value = '';
+              listEl.innerHTML = '';
+              q.focus();
+            }
           });
-          function show(res) {
-            if (!res.length) { listEl.innerHTML = '<div class="sheet-sub">مفيش نتائج — جرّب كلمة أقل</div>'; return; }
-            listEl.innerHTML = res.map(function (it, i) {
-              var bits = [];
-              if (isFinite(it.cost)) bits.push('تكلفة ' + A.fmt(it.cost));
-              if (isFinite(it.price)) bits.push('بيع ' + A.fmt(it.price));
-              return '<button class="pick" data-i="' + i + '">'
-                + '<div class="pick-main">'
-                + '<div class="pick-name">' + A.esc(it.name) + '</div>'
-                + '<div class="pick-meta"><span class="num">' + A.esc(it.barcode || '—') + '</span> · <span class="num">' + A.esc(it.code || '—') + '</span> · مورد ' + A.esc(it.supplier || '—') + '</div>'
-                + (bits.length ? '<div class="pick-meta">' + bits.join(' · ') + '</div>' : '')
-                + '</div></button>';
-            }).join('');
-            listEl.querySelectorAll('.pick').forEach(function (el, i) {
-              el.addEventListener('click', function () {
-                A.addItemLine(res[i], 1, { review: true });
-                A.ui.render();
-                A.toast('اتضاف: ' + res[i].name, 1800);
-                q.value = '';
-                listEl.innerHTML = '';
-                q.focus();
-              });
-            });
-          }
           setTimeout(function () { q.focus(); }, 120);
           return;
         }
 
         var isCode = tab === 'code';
-        body.innerHTML = '<div class="kp-display" id="mVal">—</div>'
+        body.innerHTML = '<div class="kp-display" id="mVal">—</div><div id="mPreview"></div>'
           + '<button class="btn ghost wide" id="mPaste" style="margin:8px 0 2px">📋 لصق من الكليبورد</button>'
           + '<div class="kp-grid">'
           + ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(function (d) {
@@ -2244,24 +2920,46 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
               : 'اكتب الباركود اللي على الفاتورة — بيتطابق على الكود أو الباركود. أو الزق رقم منسوخ.') + '</div>';
 
         var disp = body.querySelector('#mVal');
+        var preview = body.querySelector('#mPreview');
         val = '';
+
+        function paintPreview() {
+          if (!val) { preview.innerHTML = ''; return; }
+          var hit = isCode
+            ? (function () { var it = A.matchByCode(val); return it ? { item: it, how: 'كود الصنف' } : null; })()
+            : A.match(val);
+          if (hit) {
+            preview.innerHTML = '<div class="instant-preview">' + A.instantItemHTML(hit.item, '✓ ' + hit.how + ' — دوس إضافة') + '</div>';
+          } else if (val.length >= 4) {
+            preview.innerHTML = '<div class="instant-preview bad"><div class="instant-kicker">مش في الدليل لحد دلوقتي</div>'
+              + '<div class="instant-name"><span class="num">' + A.esc(val) + '</span></div></div>';
+          } else preview.innerHTML = '';
+        }
 
         function submitVal() {
           if (!val) { A.toast('اكتب رقم الأول'); return; }
           if (isCode) {
             var it = A.matchByCode(val);
-            if (it) { A.addItemLine(it); A.ui.render(); A.toast('اتضاف: ' + it.name, 1800); }
-            else A.toast('الكود ' + val + ' مش في الدليل', 2600);
+            if (it) {
+              var line = A.addItemLine(it);
+              A.ui.render();
+              A.showInstant(line);
+            } else {
+              A.toast('الكود ' + val + ' مش في الدليل', 2600);
+              paintPreview();
+              return;
+            }
           } else {
             A.handleScan(val);
           }
-          val = ''; disp.textContent = '—';
+          val = ''; disp.textContent = '—'; preview.innerHTML = '';
         }
 
         body.querySelector('#mPaste').addEventListener('click', function () {
           A.pasteFromClipboard(function (v) {
             val = v;
             disp.textContent = val;
+            paintPreview();
             submitVal();
           });
         });
@@ -2269,8 +2967,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         body.querySelectorAll('[data-kp]').forEach(function (b) {
           b.addEventListener('click', function () {
             var act = b.getAttribute('data-kp');
-            if (act === 'd') { if (val.length < 14) { val += b.getAttribute('data-v'); disp.textContent = val; } }
-            else if (act === 'back') { val = val.slice(0, -1); disp.textContent = val || '—'; }
+            if (act === 'd') { if (val.length < 14) { val += b.getAttribute('data-v'); disp.textContent = val; paintPreview(); } }
+            else if (act === 'back') { val = val.slice(0, -1); disp.textContent = val || '—'; paintPreview(); }
             else if (act === 'ok') submitVal();
           });
         });
@@ -2314,51 +3012,20 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     A.openSheet(html, function (root) {
       var q = root.querySelector('#pickQ');
       var listEl = root.querySelector('#pickList');
-      var timer = 0;
-
-      function renderResults(res) {
-        if (!res.length) {
-          listEl.innerHTML = '<div class="sheet-sub">مفيش نتائج — جرّب كلمة أقل أو جزء من الاسم</div>';
-          return;
+      var searchCtl = bindInstantSearch(q, listEl, {
+        limit: 5,
+        emptyText: 'مفيش نتائج — جرّب كلمة أقل أو جزء من الاسم',
+        onPick: function (item) {
+          var updated = A.assignItem(line.id, item);
+          A.ui.render();
+          A.closeSheet();
+          A.showInstant(updated || line, { title: '✓ اتربط — بيانات الصنف' });
         }
-        listEl.innerHTML = res.map(function (it, i) {
-          var priceBits = [];
-          if (isFinite(it.cost)) priceBits.push('تكلفة ' + A.fmt(it.cost));
-          if (isFinite(it.price)) priceBits.push('بيع ' + A.fmt(it.price));
-          return '<button class="pick" data-i="' + i + '">'
-            + '<div class="pick-main">'
-            + '<div class="pick-name">' + A.esc(it.name) + '</div>'
-            + '<div class="pick-meta"><span class="num">' + A.esc(it.barcode || '—') + '</span> · <span class="num">' + A.esc(it.code || '—') + '</span> · مورد ' + A.esc(it.supplier || '—') + '</div>'
-            + (priceBits.length ? '<div class="pick-meta">' + priceBits.join(' · ') + '</div>' : '')
-            + '</div></button>';
-        }).join('');
-        listEl.querySelectorAll('.pick').forEach(function (el, i) {
-          el.addEventListener('click', function () {
-            A.assignItem(line.id, res[i]);
-            A.ui.render();
-            A.closeSheet();
-            A.toast('اتربط: ' + res[i].name, 1600);
-          });
-        });
-      }
-
-      q.addEventListener('input', function () {
-        clearTimeout(timer);
-        var v = q.value.trim();
-        if (v.length < 2) { listEl.innerHTML = ''; return; }
-        timer = setTimeout(function () {
-          var res;
-          if (/^[0-9]+$/.test(v)) {
-            var m = A.match(v);
-            res = (m ? [m.item] : []).concat(A.searchByName(v, 5)).slice(0, 5);
-          } else res = A.searchByName(v, 5);
-          renderResults(res);
-        }, 200);
       });
 
       if (line.matched) {
         var m0 = A.match(line.barcode || line.code);
-        if (m0) renderResults([m0.item]);
+        if (m0) searchCtl.show([m0.item]);
       }
 
       root.addEventListener('click', function (ev) {
@@ -2658,8 +3325,9 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         var id = row.getAttribute('data-id');
         var f = inp.getAttribute('data-f');
         if (f === 'barcode') {
-          A.setLineBarcode(id, inp.value.trim());
+          var edited = A.setLineBarcode(id, inp.value.trim());
           renderTable();
+          if (edited) A.showInstant(edited, { title: edited.matched ? '✓ بيانات الصنف' : undefined });
         } else if (f === 'supplier') {
           A.setLineSupplier(id, inp.value.trim());
           renderTable();
@@ -2711,32 +3379,10 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   A.sheets.pickItem = function (title, onPick) {
     A.openSheet('<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>' + A.esc(title) + '</h2>'
-      + '<input class="search-in" id="pkQ" placeholder="ابحث بالاسم أو الكود…" autocomplete="off">'
+      + '<input class="search-in" id="pkQ" placeholder="ابحث بالاسم أو الكود أو الباركود…" autocomplete="off">'
       + '<div class="list-pick" id="pkList" style="margin-top:10px"></div>', function (root) {
-      var q = root.querySelector('#pkQ'), listEl = root.querySelector('#pkList'), timer = 0;
-      function show(res) {
-        if (!res.length) { listEl.innerHTML = '<div class="sheet-sub">مفيش نتائج</div>'; return; }
-        listEl.innerHTML = res.map(function (it, i) {
-          return '<button class="pick" data-i="' + i + '"><div class="pick-main">'
-            + '<div class="pick-name">' + A.esc(it.name) + '</div>'
-            + '<div class="pick-meta"><span class="num">' + A.esc(it.barcode || '—') + '</span> · <span class="num">' + A.esc(it.code || '—') + '</span></div>'
-            + '</div></button>';
-        }).join('');
-        listEl.querySelectorAll('.pick').forEach(function (el, i) {
-          el.addEventListener('click', function () { onPick(res[i]); });
-        });
-      }
-      q.addEventListener('input', function () {
-        clearTimeout(timer);
-        var v = q.value.trim();
-        if (v.length < 2) { listEl.innerHTML = ''; return; }
-        timer = setTimeout(function () {
-          var res = /^[0-9]+$/.test(v) ? (function () {
-            var m = A.match(v); return (m ? [m.item] : []).concat(A.searchByName(v, 5)).slice(0, 6);
-          })() : A.searchByName(v, 6);
-          show(res);
-        }, 200);
-      });
+      var q = root.querySelector('#pkQ'), listEl = root.querySelector('#pkList');
+      bindInstantSearch(q, listEl, { limit: 6, onPick: function (item) { onPick(item); } });
       root.addEventListener('click', function (ev) {
         var x = ev.target.closest('[data-x]');
         if (x && x.getAttribute('data-x') === 'close') { A.closeSheet(); A.ui.render(); }
@@ -2780,10 +3426,11 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           var arr = b.getAttribute('data-arr') === 'c' ? codeLike : longs;
           var n = arr[+b.getAttribute('data-i')];
           A.sheets.pickItem('الرقم: ' + n, function (item) {
-            A.addItemLine(item, 1, { review: true, how: 'من رقم غير متطابق' });
+            A.learnCorrection(n, item);   // الرقم غير المتطابق ده هيتطابق لوحده المرة الجاية
+            var addedLine = A.addItemLine(item, 1, { review: true, how: 'من رقم غير متطابق' });
             A.ui.render();
             A.closeSheet();
-            A.toast('اتضاف: ' + item.name, 1800);
+            A.showInstant(addedLine);
           });
         });
       });
@@ -3206,12 +3853,17 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     O.lastPaper = boxMain;
     var score = O.parse(text).items.length;
 
-    if (score === 0) {
+    var firstParse = O.parse(text);
+    var weak = score === 0 || (firstParse.rows >= 5 && firstParse.rowsMatched / firstParse.rows < 0.5);
+    if (weak) {
       if (onStep) onStep('بحاول تاني على الصورة كاملة…');
       var cv2 = O.prepare(src, sw, sh, true, true);
       var res2 = await w.recognize(cv2);
       var text2 = (res2 && res2.data && res2.data.text) || '';
-      if (O.parse(text2).items.length >= score) {
+      var secondScore = O.parse(text2).items.length;
+      // ندمج بس لو المحاولة التانية جابت أصناف أكتر (أو الأولى صفر أصلًا)،
+      // عشان منلوّثش قائمة غير المتطابق بأرقام من قراءة أضعف.
+      if (secondScore > score || score === 0) {
         text = text + '\n' + text2;
         O.lastLines = (O.lastLines || []).concat(linesFrom(res2, O.lastBox, O.lastScale));
       }
@@ -3223,15 +3875,21 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
   /* ---------- استخراج الأرقام وترتيبها ---------- */
   // بيلزق الأرقام المقطوعة بمسافات: "2010 0800 00287" -> "2010080000287"
+  function arDigitsToLatin(t) {
+    return String(t || '')
+      .replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); })
+      .replace(/[۰-۹]/g, function (c) { return String(c.charCodeAt(0) - 0x06F0); });
+  }
+
   function joinDigits(text) {
-    var t = String(text || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
+    var t = arDigitsToLatin(text);
     for (var i = 0; i < 4; i++) t = t.replace(/(\d)[ \u00A0|.\-_]+(?=\d)/g, '$1');
     return t;
   }
 
   // الأرقام الحقيقية في السطر زي ما هي
   function rawNums(line) {
-    var t = String(line || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
+    var t = arDigitsToLatin(line);
     var raw = t.match(/\d{6,16}/g) || [];
     var out = [];
     for (var i = 0; i < raw.length; i++) {
@@ -3240,10 +3898,32 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return out;
   }
 
+  // أخطاء OCR الشائعة جوه رقم: حرف شبه رقم (O بدل 0، l بدل 1، S بدل 5...).
+  // بنقبل التحويل بس لو الرمز أغلبه أرقام فعلًا وحروفه قليلة، عشان منحوّلش كلمات لأرقام.
+  var CONFUSE = { O: '0', o: '0', Q: '0', I: '1', l: '1', '|': '1', Z: '2', z: '2', S: '5', s: '5', G: '6', B: '8', g: '9', q: '9' };
+  function confusableNums(line) {
+    var t = arDigitsToLatin(line);
+    var toks = t.match(/[0-9OoQIl|SsBZzGgq]{6,16}/g) || [];
+    var out = [];
+    for (var i = 0; i < toks.length; i++) {
+      var tok = toks[i], digits = 0, letters = 0, conv = '';
+      for (var j = 0; j < tok.length; j++) {
+        var ch = tok.charAt(j);
+        if (ch >= '0' && ch <= '9') { digits++; conv += ch; }
+        else { letters++; conv += CONFUSE[ch] || ch; }
+      }
+      if (letters >= 1 && letters <= 3 && digits >= 5 && letters * 2 < digits) out.push(conv);
+    }
+    return out;
+  }
+
   // للمطابقة: الأرقام زي ما هي + نسخة ملزوقة لو الرقم اتقطع بمسافات (2010 0800 00287)
+  // + نسخة مصححة لو OCR قرا حرف شبه رقم جوه الرقم
   function numsOf(line) {
     var out = rawNums(line);
-    var t = String(line || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
+    var conf = confusableNums(line);
+    for (var ci = 0; ci < conf.length; ci++) if (out.indexOf(conf[ci]) < 0) out.push(conf[ci]);
+    var t = arDigitsToLatin(line);
     var groups = t.match(/\d+(?:[\s|.\-_]+\d+)*/g) || [];
     for (var i = 0; i < groups.length; i++) {
       var merged = groups[i].replace(/\D/g, '');
@@ -3269,9 +3949,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   var SUP_LABEL = /(المورد|مورد|supplier|vendor|supp)/i;
   var DOC_LABEL = /(المستند|مستند|document|invoice|فاتوره|فاتورة|\bdate\b|تاريخ|هاتف|phone|tel)/i;
 
-  function normDigits(s) {
-    return String(s || '').replace(/[٠-٩]/g, function (c) { return String(c.charCodeAt(0) - 0x0660); });
-  }
+  function normDigits(s) { return arDigitsToLatin(s); }
 
   // سطور الصورة بإحداثياتها الحقيقية (لو Tesseract رجّع bbox)
   function linesFrom(res, box, scale) {
@@ -3366,7 +4044,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     if (!/[\u0621-\u064A]/.test(q)) return null;
     var nq = A.normAr(q).replace(/ /g, '');
     if (nq.length < 6) return null;
-    var res = A.searchByName(q, 3);
+    var res = A.searchByName(q, 3, { noSync: true });
     if (!res.length) return null;
     var nm = A.normAr(res[0].name).replace(/ /g, '');
     if (!nm) return null;
@@ -3541,7 +4219,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           supMap.forEach(function (name, no) { arr.push({ no: no, name: name }); });
           arr.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
           A.master.supplierList = arr;
-          setTimeout(function () { A.buildNormNames(false); }, 300);
+          A.buildNormNames(false);   // فهرس البحث يتبني على دفعات فورًا، والمطابقة الدقيقة شغالة من قبل ما يخلص
           resolve(A.master.count);
         }
       }

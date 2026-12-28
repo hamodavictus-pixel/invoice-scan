@@ -1,21 +1,50 @@
 // غيّر رقم النسخة مع كل تحديث للملفات
-var CACHE = 'invoice-scan-v3';   // v3: خطوط Cairo + JetBrains Mono (وضع D)
-var FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
+const CACHE = 'invoice-scan-v4';   // v4: skipWaiting + claim + network-first للتنقّل
+const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'cairo.ttf', 'jbmono.ttf',
   'tesseract.min.js', 'worker.min.js', 'eng.traineddata.gz',
   'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js'];
-self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) {
-    return c.addAll(FILES.map(function (f) { return new Request(f, { cache: 'reload' }); }));
-  }));
+
+self.addEventListener('install', e => {
+  self.skipWaiting();                     // ياخد المكان فوراً
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
 });
-self.addEventListener('activate', function (e) {
-  e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k.indexOf('invoice-scan-') === 0 && k !== CACHE; })
-      .map(function (k) { return caches.delete(k); }));
-  }));
+
+self.addEventListener('activate', e => {
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();           // يسيطر على الصفحات المفتوحة
+  })());
 });
-self.addEventListener('fetch', function (e) {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(function (r) { return r || fetch(e.request); }));
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  // التنقّل (فتح التطبيق / الصفحة) → network-first
+  if (req.mode === 'navigate') {
+    e.respondWith((async () => {
+      try {
+        const fresh = await fetch(req, { cache: 'no-store' });
+        const c = await caches.open(CACHE);
+        c.put(req, fresh.clone());
+        return fresh;
+      } catch (_) {
+        return (await caches.match(req)) || (await caches.match('index.html')) || Response.error();
+      }
+    })());
+    return;
+  }
+  // الباقي → cache-first زي ما هو
+  e.respondWith((async () => {
+    const hit = await caches.match(req);
+    if (hit) return hit;
+    try {
+      const res = await fetch(req);
+      if (res && res.ok) { const c = await caches.open(CACHE); c.put(req, res.clone()); }
+      return res;
+    } catch (_) {
+      return Response.error();
+    }
+  })());
 });
