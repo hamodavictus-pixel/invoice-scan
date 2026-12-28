@@ -3327,7 +3327,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v12</b> · 28 ديسمبر 2026 · المطابقة بالترتيب: كود ثم اسم ثم باركود</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v13</b> · 28 ديسمبر 2026 · اتفاق الكود والباركود في السطر</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -4331,43 +4331,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         if (!seenNum[nv]) { seenNum[nv] = 1; numbers.push(rawN[i]); }
       }
 
-      // المطابقة بالترتيب الصارم (توضيح عبدالرحمن 2026-12-28):
-      // (١) الكود أولًا — لو لقينا بالكود خلاص، منكملش بحث عن صنف تاني.
-      //     الاسم/الباركود في نفس السطر للتأكيد فقط، مش مطابقة منفصلة تنافس الكود:
-      //     لو التأكيد اختلف، صنف الكود يفضل هو النتيجة بس معلّم «راجعني».
-      // (٢) لو الكود مش متعرف: الاسم، والباركود تأكيد فقط بنفس القاعدة.
-      // (٣) لو لا كود ولا اسم: الباركود أخيرًا (وفيه إكمال الناقص آخر رقم).
-      // الفلسفة: نحاول ونقترح مع علامة «راجعني» عند الشك، مش نرفض السطر.
+      // نجمع مرشحي الكود والباركود من نفس السطر ونقارنهم ببعض (اتفاق الحقلين):
+      // الكود المقروء غلط برقم واحد ممكن يطابق صنف تاني موجود فعلًا في الدليل،
+      // وساعتها الباركود اللي في نفس السطر هو اللي بيكشف الغلطة.
+      // الفلسفة: نحاول ونقترح أفضل مرشح مع علامة «راجعني» عند الشك،
+      // مش نرفض السطر — الغلط المعلّم مقبول، والغلط الصامت لأ.
       var byLen = nums.slice().sort(function (a, b) { return A.norm(a).length - A.norm(b).length; });
-      var byLenDesc = nums.slice().sort(function (a, b) { return A.norm(b).length - A.norm(a).length; });
-      function barHitsOf() {
-        var out = [], seen = {};
-        for (var bi = 0; bi < byLenDesc.length; bi++) {
-          if (A.norm(byLenDesc[bi]).length < 11) continue;
-          var bh = A.matchBarcodeOnly(byLenDesc[bi]);
-          if (bh && !seen[A.norm(bh.item.code) + '|' + A.norm(bh.item.barcode)]) {
-            seen[A.norm(bh.item.code) + '|' + A.norm(bh.item.barcode)] = 1;
-            out.push({ hit: bh, num: byLenDesc[bi] });
-          }
-        }
-        return out;
-      }
-      // تأكيد فقط: هل باركود/اسم السطر بيشاوروا لصنف مختلف عن نتيجة الخطوة الحالية؟
-      function confirmDisagrees(item, checkName) {
-        var bars = barHitsOf(), bi;
-        for (bi = 0; bi < bars.length; bi++)
-          if (A.norm(bars[bi].hit.item.code) !== A.norm(item.code)) return true;
-        if (checkName) {
-          var nm2 = nameHit(lines[li]);
-          if (nm2 && A.norm(nm2.code) !== A.norm(item.code)) return true;
-        }
-        return false;
-      }
-      function flagReview(h) {
-        return /تقريبي/.test(h.how) ? h : { item: h.item, how: h.how + ' تقريبي' };
-      }
-
-      // (١) كود الصنف
       var codeHits = [], seenCode = {};
       for (i = 0; i < byLen.length; i++) {
         if (A.norm(byLen[i]).length < 6 || A.norm(byLen[i]).length > 10) continue;
@@ -4377,35 +4346,78 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           codeHits.push({ hit: ch, num: byLen[i] });
         }
       }
-      if (codeHits.length) {
-        // حسم داخل خطوة الكود بس: الدقيق قبل التقريبي، ومورد الورقة يرجّح عند التساوي
-        codeHits.sort(function (a, b) {
-          var ea = a.hit.how === 'كود الصنف' ? 0 : 1, eb = b.hit.how === 'كود الصنف' ? 0 : 1;
-          if (ea !== eb) return ea - eb;
-          var sa = supNo && String(a.hit.item.supplier || '') === supNo ? 0 : 1;
-          var sb = supNo && String(b.hit.item.supplier || '') === supNo ? 0 : 1;
-          return sa - sb;
-        });
-        hit = codeHits[0].hit; usedNum = codeHits[0].num;
-        // تأكيد بالاسم/الباركود فقط — الاختلاف يعلّم «راجعني» ومبيغيّرش صنف الكود.
-        // وكمان كود دقيق من مورد غريب عن مورد الورقة يتعلم (ممكن يكون اتقرا غلط).
-        if (confirmDisagrees(hit.item, true) ||
-            (supNo && String(hit.item.supplier || '') !== supNo && hit.how === 'كود الصنف'))
-          hit = flagReview(hit);
-      }
-      // (٢) اسم الصنف — بس لو الكود مش متعرف
-      if (!hit) {
-        var nm = nameHit(lines[li]);
-        if (nm) {
-          hit = { item: nm, how: 'اسم الصنف' };
-          if (confirmDisagrees(hit.item, false)) hit = flagReview(hit);
+      var byLenDesc = nums.slice().sort(function (a, b) { return A.norm(b).length - A.norm(a).length; });
+      var barHits = [], seenBar = {};
+      for (i = 0; i < byLenDesc.length; i++) {
+        if (A.norm(byLenDesc[i]).length < 11) continue;
+        var bh = A.matchBarcodeOnly(byLenDesc[i]);
+        if (bh && !seenBar[A.norm(bh.item.code) + '|' + A.norm(bh.item.barcode)]) {
+          seenBar[A.norm(bh.item.code) + '|' + A.norm(bh.item.barcode)] = 1;
+          barHits.push({ hit: bh, num: byLenDesc[i] });
         }
       }
-      // (٣) الباركود أخيرًا — بس لو لا كود ولا اسم
-      if (!hit) {
-        var barHits = barHitsOf();
-        if (barHits.length) { hit = barHits[0].hit; usedNum = barHits[0].num; }
+      function digitDiff(a, b) {
+        a = A.norm(a); b = A.norm(b);
+        if (!a || !b || a.length !== b.length) return 99;
+        var d = 0;
+        for (var k = 0; k < a.length; k++) if (a.charAt(k) !== b.charAt(k)) d++;
+        return d;
       }
+      function scoreCand(cand, isBarcode) {
+        var it = cand.hit.item, s = 0;
+        if (isBarcode) s += (cand.hit.how === 'الباركود' || cand.hit.how === 'باركود تقريبي') ? 3 : 1;
+        else s += (cand.hit.how === 'كود الصنف') ? 2 : 1;
+        if (supNo && String(it.supplier || '') === supNo) s += 2;
+        // تأييد الحقل التاني: رقم الكود المقروء قريب من كود مرشح الباركود
+        // (غلطة رقم واحد أو مقطوع) أو رقم الباركود المقروء بيطابق/بيبدأ باركود مرشح الكود
+        var j, nv;
+        if (isBarcode) {
+          for (j = 0; j < byLen.length; j++) {
+            nv = A.norm(byLen[j]);
+            if (nv.length < 6 || nv.length > 10) continue;
+            if (nv === A.norm(it.code) || digitDiff(nv, it.code) === 1 ||
+                (nv.length >= 7 && A.norm(it.code).indexOf(nv) === 0)) { s += 2; break; }
+          }
+        } else {
+          for (j = 0; j < byLenDesc.length; j++) {
+            nv = A.norm(byLenDesc[j]);
+            if (nv.length < 11) continue;
+            if (nv === A.norm(it.barcode) ||
+                (nv.length === 12 && A.norm(it.barcode).indexOf(nv) === 0)) { s += 3; break; }
+          }
+        }
+        return s;
+      }
+      if (codeHits.length && barHits.length) {
+        var agree = null;
+        for (i = 0; i < codeHits.length && !agree; i++)
+          for (var bi2 = 0; bi2 < barHits.length; bi2++)
+            if (A.norm(codeHits[i].hit.item.code) === A.norm(barHits[bi2].hit.item.code)) { agree = codeHits[i]; break; }
+        if (agree) { hit = agree.hit; usedNum = agree.num; }
+        else {
+          var bestC = codeHits[0], bestCS = scoreCand(bestC, false);
+          for (i = 1; i < codeHits.length; i++) { var sc = scoreCand(codeHits[i], false); if (sc > bestCS) { bestCS = sc; bestC = codeHits[i]; } }
+          var bestB = barHits[0], bestBS = scoreCand(bestB, true);
+          for (i = 1; i < barHits.length; i++) { var sb = scoreCand(barHits[i], true); if (sb > bestBS) { bestBS = sb; bestB = barHits[i]; } }
+          // تعارض حقيقي: الأقوى دليلًا يكسب، والتعادل للكود (ترتيب عبدالرحمن)
+          // وفي الحالتين النتيجة معلّمة «راجعني» لأن الحقلين اختلفوا
+          if (bestBS > bestCS) { hit = { item: bestB.hit.item, how: bestB.hit.how + ' تقريبي' }; usedNum = bestB.num; }
+          else { hit = { item: bestC.hit.item, how: bestC.hit.how + ' تقريبي' }; usedNum = bestC.num; }
+        }
+      } else if (codeHits.length) {
+        hit = codeHits[0].hit; usedNum = codeHits[0].num;
+        // كود دقيق بس مورد مختلف عن مورد الورقة المستنتج وبدون تأييد باركود:
+        // نقترحه معلّم «راجعني» بدل ما يدخل بصمت (ممكن يكون كود اتقرا غلط)
+        if (supNo && String(hit.item.supplier || '') !== supNo && hit.how === 'كود الصنف')
+          hit = { item: hit.item, how: 'كود الصنف تقريبي' };
+      }
+      // (٢) اسم الصنف
+      if (!hit) {
+        var nm = nameHit(lines[li]);
+        if (nm) hit = { item: nm, how: 'اسم الصنف' };
+      }
+      // (٣) الباركود أخيرًا
+      if (!hit && barHits.length) { hit = barHits[0].hit; usedNum = barHits[0].num; }
 
       if (hit) {
         rowHit = true;
