@@ -1216,11 +1216,17 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   };
   A.buildSearchIndex = A.buildNormNames;
 
-  /* المطابقة: (١) كود الصنف (٢) الباركود (٣) بدون رقم التحقق */
+  /* سياق الورقة الحالي (مورد مستنتج/من الهيدر + تكلفة السطر) — لحسم الغموض فقط */
+  A._matchCtx = null;
+  function ctxSupplierNo() {
+    var sup = A.supplier();
+    if (sup && sup.no) return String(sup.no);
+    return (A._matchCtx && A._matchCtx.supplierNo) ? String(A._matchCtx.supplierNo) : '';
+  }
+  /* ترتيب المطابقة المعتمد: (١) كود الصنف (لا يتكرر) (٢) اسم الصنف (٣) الباركود (قد يتكرر) */
   function pickIdx(v) {
     if (!Array.isArray(v)) return v;
-    var sup = A.supplier();
-    var no = sup && sup.no;
+    var no = ctxSupplierNo();
     if (no) for (var k = 0; k < v.length; k++) if (A.master.suppliers[v[k]] === no) return v[k];
     return v[0];
   }
@@ -1248,7 +1254,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var v = map.get(key);
     if (v === undefined) return null;
     if (!Array.isArray(v)) return v;
-    var sup = A.supplier(), no = sup && sup.no, i;
+    var no = ctxSupplierNo(), i;
     if (no) {
       var supHits = v.filter(function (idx) { return String(A.master.suppliers[idx] || '') === String(no); });
       if (supHits.length === 1) return supHits[0];
@@ -1264,28 +1270,72 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
   // باركود اتقرا برقم واحد غلط (OCR): نجرب كل تبديلات الرقم الواحد اللي تصلّح رقم التحقق،
   // ونقبل بس لو النتيجة صنف واحد وحيد في الدليل — وإلا مفيش تخمين.
+  // حسم مرشحين متعددين بإشارات الورقة: مورد الورقة أولًا ثم تكلفة السطر.
+  // منقبلش إلا لو فضل مرشح واحد — وإلا لا تخمين.
+  function resolveCandidates(found, how) {
+    var idxs = Object.keys(found).map(function (k) { return found[k]; });
+    if (!idxs.length) return null;
+    if (idxs.length > 1) {
+      var no = ctxSupplierNo();
+      if (no) {
+        var f = idxs.filter(function (i) { return String(A.master.suppliers[i] || '') === no; });
+        if (f.length) idxs = f;
+      }
+    }
+    if (idxs.length > 1 && A._matchCtx && isFinite(A._matchCtx.cost)) {
+      var c = A._matchCtx.cost;
+      var f2 = idxs.filter(function (i) {
+        var it = A.itemAt(i);
+        return (isFinite(it.cost) && Math.abs(it.cost - c) < 0.011) ||
+               (isFinite(it.price) && Math.abs(it.price - c) < 0.011);
+      });
+      if (f2.length) idxs = f2;
+    }
+    if (idxs.length !== 1) return null;
+    return { item: A.itemAt(idxs[0]), how: how };
+  }
+  function collectBarcode(found, cand) {
+    var m = A.master;
+    if (!checkDigitValid(cand) || !m.byBarcode.has(A.norm(cand))) return;
+    var v = m.byBarcode.get(A.norm(cand));
+    var arr = Array.isArray(v) ? v : [v];
+    for (var i = 0; i < arr.length; i++) {
+      var it = A.itemAt(arr[i]);
+      found[A.norm(it.barcode) + '|' + A.norm(it.code)] = arr[i];
+    }
+  }
   function oneDigitFix(n) {
     if (!/^\d{12,13}$/.test(n) || checkDigitValid(n)) return null;
-    var m = A.master, found = {}, count = 0, pos, d;
+    var found = {}, pos, d;
     for (pos = 0; pos < n.length; pos++) {
       for (d = 0; d <= 9; d++) {
         if (String(d) === n.charAt(pos)) continue;
-        var cand = n.slice(0, pos) + d + n.slice(pos + 1);
-        if (!checkDigitValid(cand) || !m.byBarcode.has(A.norm(cand))) continue;
-        var idx = approxPick(m.byBarcode, A.norm(cand));
-        if (idx === null) continue;
-        var it = A.itemAt(idx);
-        var idk = A.norm(it.barcode) + '|' + A.norm(it.code);
-        if (!found[idk]) { found[idk] = idx; count++; if (count > 1) return null; }
+        collectBarcode(found, n.slice(0, pos) + d + n.slice(pos + 1));
       }
     }
-    if (count !== 1) return null;
-    for (var k in found) return { item: A.itemAt(found[k]), how: 'باركود تقريبي مصحح' };
-    return null;
+    return resolveCandidates(found, 'باركود تقريبي مصحح');
+  }
+  // باركود ناقص أول رقم (الخط الرأسي/كلمة «قطعة» بياكلوا الـ6 الأولى غالبًا):
+  // 12 خانة -> نجرب رقمًا في الأول يصلّح رقم التحقق ويوجد في الدليل.
+  // و11 خانة -> رقم أول + رقم تحقق محسوب في الآخر.
+  function missingEdgeFix(n) {
+    var found = {}, d;
+    if (/^\d{12}$/.test(n)) {
+      for (d = 1; d <= 9; d++) collectBarcode(found, String(d) + n);
+    } else if (/^\d{11}$/.test(n)) {
+      // 11 خانة أخطر (9 احتمالات): منقبلش إلا بتكلفة سطر مطابقة تحسم
+      if (!A._matchCtx || !isFinite(A._matchCtx.cost)) return null;
+      for (d = 1; d <= 9; d++) {
+        var base = String(d) + n;
+        collectBarcode(found, base + ean13Check(base));
+      }
+    } else return null;
+    return resolveCandidates(found, 'باركود تقريبي مصحح');
   }
 
-  // ترتيب المطابقة: (١) تصحيح محفوظ من المستخدم (٢) كود دقيق (٣) باركود دقيق
-  // (٤) اسم (٥) تقريبي محروس (٦) تصحيح رقم واحد برقم التحقق
+  // ترتيب المطابقة المعتمد من عبدالرحمن دائمًا:
+  // (١) كود الصنف — لا يتكرر (٢) اسم الصنف (٣) الباركود أخيرًا — أحيانًا يتكرر.
+  // التصحيح المحفوظ من المستخدم نفسه يسبق الكل لأنه قراره الصريح.
   A.match = function (raw) {
     var m = A.master;
     var n = A.norm(raw);
@@ -1294,14 +1344,15 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var corr = correctionHit(n);
     if (corr) return corr;
 
-    if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
-    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
+    if (/^\d+$/.test(n) && m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
 
-    // الاسم: بنجربها بس لما النص فيه حروف (مش رقم)
+    // الاسم قبل الباركود: بنجربها بس لما النص فيه حروف (مش رقم صرف)
     if (/[^\d\s]/.test(String(raw)) && m.loaded) {
       var byName = A.searchByName(raw, 1, { noSync: true });
       if (byName.length) return { item: byName[0], how: 'اسم الصنف' };
     }
+
+    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
 
     if (n.length > 7) {
       var ci = approxPick(m.byCode, n.slice(0, -1));
@@ -1314,7 +1365,47 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       }
     }
 
-    return oneDigitFix(n);
+    return oneDigitFix(n) || missingEdgeFix(n);
+  }
+  // غلطتان متعوضتان (6->5 و8->9) بيعدّوا رقم التحقق: منصلّحش إلا
+  // بمورد الورقة + تكلفة السطر معًا ومرشح وحيد — غير كده لا تخمين.
+  function twoDigitFix(n) {
+    if (!/^\d{13}$/.test(n)) return null;
+    if (!A._matchCtx || !A._matchCtx.supplierNo || !isFinite(A._matchCtx.cost)) return null;
+    var found = {}, i, j, d1, d2;
+    for (i = 0; i < 13; i++) for (d1 = 0; d1 <= 9; d1++) {
+      if (String(d1) === n.charAt(i)) continue;
+      var a = n.slice(0, i) + d1 + n.slice(i + 1);
+      for (j = i + 1; j < 13; j++) for (d2 = 0; d2 <= 9; d2++) {
+        if (String(d2) === a.charAt(j)) continue;
+        collectBarcode(found, a.slice(0, j) + d2 + a.slice(j + 1));
+      }
+    }
+    return resolveCandidates(found, 'باركود تقريبي مصحح');
+  }
+
+  // مراحل منفصلة لقراءة الورقة: كود فقط / باركود فقط (بنفس ترتيب الأولوية)
+  A.matchCodeOnly = function (raw) {
+    var n = A.norm(raw), m = A.master;
+    if (!n || !/^\d+$/.test(n)) return null;
+    var corr = correctionHit(n);
+    if (corr) return corr;
+    if (m.byCode.has(n)) return { item: A.itemAt(pickIdx(m.byCode.get(n))), how: 'كود الصنف' };
+    if (n.length > 7) {
+      var ci = approxPick(m.byCode, n.slice(0, -1));
+      if (ci !== null && ci !== undefined) return { item: A.itemAt(ci), how: 'كود تقريبي' };
+    }
+    return null;
+  };
+  A.matchBarcodeOnly = function (raw) {
+    var n = A.norm(raw), m = A.master;
+    if (!n || !/^\d+$/.test(n)) return null;
+    if (m.byBarcode.has(n)) return { item: A.itemAt(pickIdx(m.byBarcode.get(n))), how: 'الباركود' };
+    if (n.length > 7 && !checkDigitValid(n)) {
+      var bi = approxPick(m.byBarcode, n.slice(0, -1));
+      if (bi !== null && bi !== undefined) return { item: A.itemAt(bi), how: 'باركود تقريبي' };
+    }
+    return oneDigitFix(n) || missingEdgeFix(n) || twoDigitFix(n);
   };
 
   // مطابقة بكود الصنف بس
@@ -3202,6 +3293,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       + '<button class="btn primary wide" data-x="import">استيراد دليل الأصناف (‎.gz أو .tsv أو .csv)</button>'
       + (m.loaded ? '<button class="btn ghost wide" data-x="dropmaster">حذف الدليل من الجهاز</button>' : '')
       + '<button class="btn ghost wide" data-x="clear">مسح أصناف الفاتورة الحالية</button>'
+      + ((A.ocr && A.ocr.lastText) ? '<button class="btn ghost wide" data-x="ocrtext">نسخ نص آخر قراءة (تشخيص)</button>' : '')
       + '</div>'
       + '<div class="sheet-sub" style="margin-top:14px">كل حاجة على الموبايل — مفيش أي بيانات بتتبعت لأي سيرفر. '
       + 'الفواتير ودليل الأصناف محفوظين على الجهاز، فالتطبيق بيفتح ويشتغل من غير نت.</div>';
@@ -3220,6 +3312,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
             A.closeSheet();
             A.toast('الدليل اتشال من الجهاز');
           });
+        } else if (act === 'ocrtext') {
+          var txt = (A.ocr && A.ocr.lastText) || '';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(function () { A.toast('اتنسخ — ابعته في رسالة للمراجعة', 3200); },
+              function () { A.toast('النسخ فشل على الجهاز ده', 3200); });
+          } else if (navigator.share) { navigator.share({ text: txt }).catch(function () {}); }
         } else if (act === 'clear') {
           if (!confirm('مسح كل أصناف الفاتورة؟')) return; var c = A.current();
           if (c) { c.lines = []; A.saveState(); }
@@ -3841,35 +3939,46 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return cv;
   };
 
-  // بيقرا النص: قص الورقة الأول، ولو مطلعش ولا صنف بيجرب الصورة كاملة
+  // قراءة الورقة بمحاولات متدرجة ودمج النتائج (إزالة التكرار في parse):
+  // (١) قص الورقة رمادي بدون تباين قوي PSM4 — التباين القوي كان بيضيّع صفوف الجدول.
+  // (٢) عند الضعف: نفس القص بتباين PSM6. (٣) عند الضعف: أرقام فقط PSM6.
+  // الضعف = أصناف قليلة أو نسبة مطابقة منخفضة — بدون شرط عدد صفوف،
+  // لأن الورقة اللي اتقرا منها بند واحد هي أضعف حالة أصلًا.
   O.recognize = async function (src, sw, sh, onStep) {
     var w = await O.init();
-    if (onStep) onStep('بقرا الورقة…');
-    var cv = O.prepare(src, sw, sh, false, false);
-    var boxMain = O.lastBox, scaleMain = O.lastScale;
-    var res = await w.recognize(cv);
-    var text = (res && res.data && res.data.text) || '';
-    O.lastLines = linesFrom(res, boxMain, scaleMain);
-    O.lastPaper = boxMain;
-    var score = O.parse(text).items.length;
-
-    var firstParse = O.parse(text);
-    var weak = score === 0 || (firstParse.rows >= 5 && firstParse.rowsMatched / firstParse.rows < 0.5);
-    if (weak) {
-      if (onStep) onStep('بحاول تاني على الصورة كاملة…');
-      var cv2 = O.prepare(src, sw, sh, true, true);
-      var res2 = await w.recognize(cv2);
-      var text2 = (res2 && res2.data && res2.data.text) || '';
-      var secondScore = O.parse(text2).items.length;
-      // ندمج بس لو المحاولة التانية جابت أصناف أكتر (أو الأولى صفر أصلًا)،
-      // عشان منلوّثش قائمة غير المتطابق بأرقام من قراءة أضعف.
-      if (secondScore > score || score === 0) {
-        text = text + '\n' + text2;
-        O.lastLines = (O.lastLines || []).concat(linesFrom(res2, O.lastBox, O.lastScale));
+    var attempts = [
+      { full: false, contrast: false, psm: '6', wl: '', label: 'بقرا الورقة…' },
+      { full: false, contrast: true, psm: '6', wl: '', label: 'بحاول تاني بتباين أوضح…' },
+      { full: false, contrast: false, psm: '6', wl: '0123456789', label: 'بحاول تالت على الأرقام بس…' },
+      { full: false, contrast: false, psm: '4', wl: '', label: 'بحاول رابع على ترتيب الورقة…' },
+      { full: true, contrast: false, psm: '6', wl: '', label: 'بحاول على الصورة كاملة…' }
+    ];
+    var text = '', best = 0;
+    O.lastLines = [];
+    for (var ai = 0; ai < attempts.length; ai++) {
+      var at = attempts[ai];
+      if (ai > 0) {
+        var cur = O.parse(text);
+        var ratio = cur.rows ? cur.rowsMatched / cur.rows : 0;
+        // كفاية لو جبنا أصناف كتير ونسبة مطابقة عالية
+        if (cur.items.length >= 4 && ratio >= 0.8) break;
+        if (ai === 4 && cur.items.length >= 3) break;   // الصورة الكاملة آخر ملاذ
       }
+      if (onStep) onStep(at.label);
+      await w.setParameters({ tessedit_pageseg_mode: at.psm, tessedit_char_whitelist: at.wl });
+      var cv = O.prepare(src, sw, sh, at.full, !at.contrast);
+      var box = O.lastBox, scale = O.lastScale;
+      var res = await w.recognize(cv);
+      var t = (res && res.data && res.data.text) || '';
+      if (!at.full && ai === 0) O.lastPaper = box;
+      text = text ? text + '\n' + t : t;
+      O.lastLines = O.lastLines.concat(linesFrom(res, box, scale));
+      best = O.parse(text).items.length;
     }
+    // نرجّع الإعدادات الافتراضية لأي قراءة جاية
+    try { await w.setParameters({ tessedit_pageseg_mode: '4', tessedit_char_whitelist: '' }); } catch (e) {}
     O.lastText = text;
-    O.lastScore = O.parse(text).items.length;
+    O.lastScore = best;
     return text;
   };
 
@@ -3921,13 +4030,26 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   // + نسخة مصححة لو OCR قرا حرف شبه رقم جوه الرقم
   function numsOf(line) {
     var out = rawNums(line);
+    function push(v) { if (v && v.length >= 6 && out.indexOf(v) < 0) out.push(v); }
     var conf = confusableNums(line);
-    for (var ci = 0; ci < conf.length; ci++) if (out.indexOf(conf[ci]) < 0) out.push(conf[ci]);
+    for (var ci = 0; ci < conf.length; ci++) push(conf[ci]);
     var t = arDigitsToLatin(line);
     var groups = t.match(/\d+(?:[\s|.\-_]+\d+)*/g) || [];
+    // رموز ملزوقة فيها حروف شبيهة بالأرقام أطول من المعتاد (سعر+وحدة+باركود)
+    var toks = t.match(/[0-9OoQIl|SsBZzGgq]{14,24}/g) || [];
+    for (var ti = 0; ti < toks.length; ti++) groups.push(toks[ti]);
     for (var i = 0; i < groups.length; i++) {
-      var merged = groups[i].replace(/\D/g, '');
-      if (merged.length >= 6 && merged.length <= 16 && out.indexOf(merged) < 0) out.push(merged);
+      var merged = groups[i].replace(/[^0-9OoQIl|SsBZzGgq]/g, '').split('').map(function (ch) {
+        return CONFUSE[ch] || ch;
+      }).join('');
+      if (merged.length >= 6 && merged.length <= 16) push(merged);
+      // سلسلة طويلة ملزوقة (أرقام زائدة من «قطعة»/الخطوط قبل الباركود):
+      // كل نوافذ 13 و12 و11 خانة مرشحات — المطابقة المحروسة برقم التحقق/الدليل تحسم.
+      if (merged.length > 13 && merged.length <= 24) {
+        [13, 12, 11].forEach(function (L) {
+          for (var k = 0; k + L <= merged.length; k++) push(merged.slice(k, k + L));
+        });
+      }
     }
     return out;
   }
@@ -4053,55 +4175,92 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return res[0];
   }
 
-  // بيرجع {items:[{item, via, num}], unmatched:[num], numbers:[...], rows, rowsMatched}
-  // rows = عدد سطور الورقة اللي فيها أرقام/أسماء، rowsMatched = اللي منها اتطابق
+  // تكلفة/سعر السطر (رقم عشري) — إشارة حسم عند غموض الباركود
+  function lineCost(line) {
+    var t = arDigitsToLatin(line).replace(/,/g, '.');
+    var ms = t.match(/\d+\.\d{2,3}\b/g) || [];
+    for (var i = 0; i < ms.length; i++) {
+      var v = parseFloat(ms[i]);
+      if (isFinite(v) && v > 0 && v < 100000) return v;
+    }
+    return NaN;
+  }
+
+  // بيرجع {items:[{item, via, num}], unmatched:[num], numbers:[...], rows, rowsMatched, supplier}
+  // استخراج أي داتا من الورقة والمطابقة بترتيب عبدالرحمن دائمًا:
+  // (١) كود الصنف (لا يتكرر) (٢) اسم الصنف (٣) الباركود أخيرًا (قد يتكرر)،
+  // مع مورد الورقة (هيدر/مستنتج من أصنافها) وتكلفة السطر لحسم الغموض.
   O.parse = function (text) {
     var lines = String(text || '').split(/\r?\n/);
     var items = [], unmatched = [], numbers = [], keys = {}, seenNum = {};
     var rows = 0, rowsMatched = 0;
+    var lineNums = lines.map(function (ln) { return numsOf(ln); });
+    var lineRaw = lines.map(function (ln) { return rawNums(ln); });
+
+    // مرور أول: مطابقات دقيقة بالكود/الباركود لاستنتاج مورد الورقة
+    // (الهيدر أولًا لو فيه رقم مورد مقروء، وإلا أغلبية أصناف الورقة)
+    var supNo = '';
+    try {
+      var hs = O.supplierFrom(text);
+      if (hs && hs.no) supNo = String(hs.no);
+    } catch (e) {}
+    if (!supNo) {
+      var counts = {}, best = '', bestN = 0, total = 0, seenItem = {};
+      lineNums.forEach(function (nums) {
+        nums.forEach(function (num) {
+          var hit = A.matchCodeOnly(num) || A.matchBarcodeOnly(num);
+          if (!hit || !hit.item.supplier) return;
+          var idk = A.norm(hit.item.barcode) + '|' + A.norm(hit.item.code);
+          if (seenItem[idk]) return;
+          seenItem[idk] = 1; total++;
+          var sn = String(hit.item.supplier);
+          counts[sn] = (counts[sn] || 0) + 1;
+          if (counts[sn] > bestN) { bestN = counts[sn]; best = sn; }
+        });
+      });
+      if (best && total >= 2 && bestN / total >= 0.6) supNo = best;
+    }
 
     for (var li = 0; li < lines.length; li++) {
-      var rawN = rawNums(lines[li]);
-      var nums = numsOf(lines[li]);
-      var rowHit = false, i, hit;
+      var rawN = lineRaw[li];
+      var nums = lineNums[li];
+      var rowHit = false, i, hit = null, usedNum = '';
+      A._matchCtx = { supplierNo: supNo, cost: lineCost(lines[li]) };
 
-      // كل أرقام السطر الحقيقية بتتسجل للعد
       for (i = 0; i < rawN.length; i++) {
         var nv = A.norm(rawN[i]);
         if (!nv || nv.length < 6) continue;
         if (!seenNum[nv]) { seenNum[nv] = 1; numbers.push(rawN[i]); }
       }
 
-      // الترتيب: الأرقام القصيرة (كود الصنف) الأول، بعدين الطويلة (الباركود)
-      var ordered = nums.slice().sort(function (a, b) { return A.norm(a).length - A.norm(b).length; });
-
-      // أول مطابقة تنجح في السطر نقف عندها — مش بنجرّب باقي أرقام السطر
-      var usedNum = '';
-      for (i = 0; i < ordered.length; i++) {
-        if (A.norm(ordered[i]).length < 6) continue;
-        hit = A.match(ordered[i]);   // كود الصنف -> اسم الصنف -> الباركود
-        if (hit) { rowHit = true; usedNum = ordered[i]; break; }
+      // (١) كود الصنف أولًا — الأقصر أولًا، ولا يتكرر
+      var byLen = nums.slice().sort(function (a, b) { return A.norm(a).length - A.norm(b).length; });
+      for (i = 0; i < byLen.length && !hit; i++) {
+        if (A.norm(byLen[i]).length < 6) continue;
+        hit = A.matchCodeOnly(byLen[i]);
+        if (hit) usedNum = byLen[i];
+      }
+      // (٢) اسم الصنف
+      if (!hit) {
+        var nm = nameHit(lines[li]);
+        if (nm) hit = { item: nm, how: 'اسم الصنف' };
+      }
+      // (٣) الباركود أخيرًا — الأطول (الأقرب لباركود كامل) أولًا
+      if (!hit) {
+        var byLenDesc = nums.slice().sort(function (a, b) { return A.norm(b).length - A.norm(a).length; });
+        for (i = 0; i < byLenDesc.length && !hit; i++) {
+          if (A.norm(byLenDesc[i]).length < 11) continue;
+          hit = A.matchBarcodeOnly(byLenDesc[i]);
+          if (hit) usedNum = byLenDesc[i];
+        }
       }
 
-      if (rowHit) {
+      if (hit) {
+        rowHit = true;
         var k = 'm:' + A.norm(hit.item.barcode || hit.item.code || hit.item.name);
         if (!keys[k]) { keys[k] = 1; items.push({ item: hit.item, via: hit.how, num: usedNum }); }
       }
-
-      if (rawN.length) rows++;
-
-      // مطابقة بالاسم لو السطر فيه حروف ومفيش رقم طابق
-      if (!rowHit) {
-        var nm = nameHit(lines[li]);
-        if (nm) {
-          rowHit = true;
-          var k2 = 'm:' + A.norm(nm.barcode || nm.code || nm.name);
-          if (!keys[k2]) { keys[k2] = 1; items.push({ item: nm, via: 'اسم الصنف', num: '' }); }
-        }
-        if (!rawN.length && nm) rows++;
-      }
-
-      // الأرقام بتتحسب "غير متطابقة" بس لو السطر كله مفيهوش أي مطابقة
+      if (rawN.length || rowHit) rows++;
       if (!rowHit) {
         for (i = 0; i < rawN.length; i++) {
           var nv2 = A.norm(rawN[i]);
@@ -4111,11 +4270,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           unmatched.push(rawN[i]);
         }
       }
-
       if (rowHit) rowsMatched++;
     }
-
-    return { items: items, unmatched: unmatched, numbers: numbers, rows: rows, rowsMatched: rowsMatched };
+    A._matchCtx = null;
+    var supplier = null;
+    if (supNo) supplier = A.findSupplier(supNo) || { no: supNo, name: '' };
+    return { items: items, unmatched: unmatched, numbers: numbers, rows: rows, rowsMatched: rowsMatched, supplier: supplier };
   };
 
   O.busy = function () { return !!O.worker; };
