@@ -2050,14 +2050,22 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return c;
   }
 
+  // فك صورة مع احترام اتجاه EXIF: صور آيفون بتتخزن بكسيلات أفقية وعلم اتجاه،
+  // وcreateImageBitmap العادي في Safari ممكن يتجاهل العلم فتطلع الورقة مدوّرة ٩٠°.
+  async function bitmapUpright(src) {
+    try { return await createImageBitmap(src, { imageOrientation: 'from-image' }); }
+    catch (e) { return null; }
+  }
+
   // صورة ثابتة من الكاميرا: takePhoto لو متاح (دقة أعلى)، وإلا فريم الفيديو الحالي
   S.grabPhoto = async function () {
     if (track && window.ImageCapture) {
       try {
         var ic = new ImageCapture(track);
         var blob = await ic.takePhoto();
-        var bmp = await createImageBitmap(blob);
+        var bmp = await bitmapUpright(blob) || await createImageBitmap(blob);
         var c = toCanvas(bmp, bmp.width, bmp.height);
+        S.lastGrab = 'كاميرا ' + bmp.width + 'x' + bmp.height;
         if (bmp.close) bmp.close();
         return c;
       } catch (e) {}
@@ -2067,12 +2075,14 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return toCanvas(video, vw, vh);
   };
 
-  // صورة من ملف/معرض
+  // صورة من ملف/معرض — الترتيب مقصود عشان اتجاه EXIF:
+  // (١) createImageBitmap بخيار from-image، (٢) <img> والمتصفح بيطبّق EXIF بنفسه،
+  // (٣) createImageBitmap العادي آخر ملاذ (ممكن يدوّر صورة الآيفون في Safari).
   S.grabFile = async function (file) {
-    var bmp = null;
-    try { bmp = await createImageBitmap(file); } catch (e) {}
+    var bmp = await bitmapUpright(file);
     if (bmp) {
       var c = toCanvas(bmp, bmp.width, bmp.height);
+      S.lastGrab = 'معرض bitmap-exif ' + bmp.width + 'x' + bmp.height;
       if (bmp.close) bmp.close();
       return c;
     }
@@ -2081,10 +2091,19 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       var img = new Image();
       img.src = url;
       await img.decode();
-      return toCanvas(img, img.naturalWidth, img.naturalHeight);
+      if (img.naturalWidth && img.naturalHeight) {
+        S.lastGrab = 'معرض img-exif ' + img.naturalWidth + 'x' + img.naturalHeight;
+        return toCanvas(img, img.naturalWidth, img.naturalHeight);
+      }
+    } catch (e) {
     } finally {
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
     }
+    bmp = await createImageBitmap(file);
+    var c2 = toCanvas(bmp, bmp.width, bmp.height);
+    S.lastGrab = 'معرض bitmap-plain ' + bmp.width + 'x' + bmp.height;
+    if (bmp.close) bmp.close();
+    return c2;
   };
 
   // مسح أي canvas بنفس مسار المسح المتعدد
@@ -3284,7 +3303,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v7</b> · 28 ديسمبر 2026 · قراءة الورقة المحسّنة + منع زوم الضغطة المزدوجة</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v8</b> · 28 ديسمبر 2026 · إصلاح اتجاه صورة المعرض + قراءة أخف على الموبايل</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -3916,14 +3935,18 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   // بيجهز الصورة: قص الورقة + تكبير + رمادي + تباين
   O.prepare = function (src, sw, sh, forceFull, noContrast) {
     var box = forceFull ? { x: 0, y: 0, w: sw, h: sh } : (paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh });
+    // عرض مستهدف ثابت بدل حد أدنى للتكبير: صورة معرض كاملة الدقة (3024+) كانت
+    // بتتكبر ×1.4 وتوصل ~16MP على الآيفون (ذاكرة/بطء) من غير فايدة للأرقام.
+    // التصغير لعرض 2600 بيخلي أرقام الباركود كبيرة كفاية، والصورة الصغيرة
+    // (960) بتتكبر لنفس العرض زي قبل بالضبط.
     var scale;
     if (forceFull) {
-      scale = box.w < 1600 ? Math.min(2, 1600 / box.w) : 1;
+      scale = Math.min(2, 1600 / box.w);
     } else {
-      scale = Math.min(3, Math.max(1.4, 2600 / box.w));
+      scale = Math.min(3, 2600 / box.w);
     }
     var px = box.w * box.h * scale * scale;
-    if (px > 16e6) scale = Math.sqrt(16e6 / (box.w * box.h));
+    if (px > 9e6) scale = Math.sqrt(9e6 / (box.w * box.h));
     O.lastBox = box; O.lastScale = scale; O.lastSh = sh;
     var cv = document.createElement('canvas');
     cv.width = Math.max(1, Math.round(box.w * scale));
@@ -3956,6 +3979,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       { full: true, contrast: false, psm: '6', wl: '', label: 'بحاول على الصورة كاملة…' }
     ];
     var text = '', best = 0;
+    var diag = ['[تشخيص v8] مصدر ' + sw + 'x' + sh
+      + ((A.scan && A.scan.lastGrab) ? ' · ' + A.scan.lastGrab : '')];
     O.lastLines = [];
     for (var ai = 0; ai < attempts.length; ai++) {
       var at = attempts[ai];
@@ -3970,6 +3995,9 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       await w.setParameters({ tessedit_pageseg_mode: at.psm, tessedit_char_whitelist: at.wl });
       var cv = O.prepare(src, sw, sh, at.full, !at.contrast);
       var box = O.lastBox, scale = O.lastScale;
+      diag.push('محاولة ' + (ai + 1) + ' psm' + at.psm + (at.wl ? ' أرقام' : '')
+        + ' قص ' + box.x + ',' + box.y + ' ' + box.w + 'x' + box.h
+        + ' canvas ' + cv.width + 'x' + cv.height);
       var res = await w.recognize(cv);
       var t = (res && res.data && res.data.text) || '';
       if (!at.full && ai === 0) O.lastPaper = box;
@@ -3979,7 +4007,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     }
     // نرجّع الإعدادات الافتراضية لأي قراءة جاية
     try { await w.setParameters({ tessedit_pageseg_mode: '4', tessedit_char_whitelist: '' }); } catch (e) {}
-    O.lastText = text;
+    O.lastText = diag.join('\n') + '\n---\n' + text;
     O.lastScore = best;
     return text;
   };
