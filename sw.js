@@ -1,5 +1,5 @@
 // غيّر رقم النسخة مع كل تحديث للملفات
-const CACHE = 'invoice-scan-v13';   // v13: code-barcode agreement scoring + persisted diagnostic + multiscale OCR + EXIF orientation fix + version label + no double-tap zoom + OCR paper reading fix + skipWaiting + claim + network-first للتنقّل
+const CACHE = 'invoice-scan-v14';   // v14: rotated paper OCR + code-barcode scoring + persisted diagnostic + multiscale OCR + EXIF orientation fix + version label + no double-tap zoom + OCR paper reading fix + skipWaiting + claim + network-first للتنقّل
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'cairo.ttf', 'jbmono.ttf',
   'tesseract.min.js', 'worker.min.js', 'eng.traineddata.gz',

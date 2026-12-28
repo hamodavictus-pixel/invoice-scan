@@ -3327,7 +3327,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v13</b> · 28 ديسمبر 2026 · اتفاق الكود والباركود في السطر</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v14</b> · 28 ديسمبر 2026 · قراءة الورقة المائلة/المقلوبة</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -4024,12 +4024,28 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     return cv;
   };
 
+  // تدوير الصورة 90/180 درجة على canvas جديد (الورقة ممكن تتصور مائلة
+  // على جنبها أو مقلوبة). deg باتجاه عقارب الساعة: -90 = عكس عقارب الساعة.
+  function rotated(src, sw, sh, deg) {
+    var swap = Math.abs(deg) === 90;
+    var cv = document.createElement('canvas');
+    cv.width = swap ? sh : sw;
+    cv.height = swap ? sw : sh;
+    var cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.translate(cv.width / 2, cv.height / 2);
+    cx.rotate(deg * Math.PI / 180);
+    cx.drawImage(src, -sw / 2, -sh / 2, sw, sh);
+    return { cv: cv, w: cv.width, h: cv.height };
+  }
+
   // قراءة الورقة بمحاولات متنوعة المقاس والمعالجة ودمج النتائج (إزالة
   // التكرار في parse). الترتيب من مصفوفة اختبار فعلية (صورة مضغوطة 960
   // ومحاكاة صورة موبايل حادة 3024 لنفس الورقة): التسلسل ده وصل 10/12
   // بصفر مطابقة غلط على المدخلين، بينما مقاس واحد (2600) جاب 3 بس على
   // الحادة. التوقف بدري عند 10 أصناف، أو محاولتين ورا بعض من غير صنف
   // جديد بعد ما جبنا 6+ (النسبة لوحدها مضللة لأن سطور القمامة بتتراكم).
+  // v14: لو النتيجة ضعيفة (صفر بعد محاولتين، أو <3 في الآخر) بنجرّب
+  // تدوير الورقة ±90 ثم 180 — الورقة المائلة على جنبها كانت بتتقرا صفر.
   O.recognize = async function (src, sw, sh, onStep) {
     var w = await O.init();
     var box = paperBox(src, sw, sh) || { x: 0, y: 0, w: sw, h: sh };
@@ -4046,30 +4062,94 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     var attempts = big
       ? [A1300B, A1600G, A2000S, A1600S, A800G, A1600B]
       : [A1300B, A1600G, A1600B, A2000S, A1600S, A800G];
-    var text = '', best = 0, noGain = 0;
-    var diag = ['[تشخيص v9] مصدر ' + sw + 'x' + sh
+    var text = '', best = 0, noGain = 0, attemptNo = 0;
+    var diag = ['[تشخيص v14] مصدر ' + sw + 'x' + sh
       + ((A.scan && A.scan.lastGrab) ? ' · ' + A.scan.lastGrab : '')
       + ' · قص ' + box.x + ',' + box.y + ' ' + box.w + 'x' + box.h];
     O.lastLines = [];
-    for (var ai = 0; ai < attempts.length; ai++) {
-      var at = attempts[ai];
-      if (ai > 0 && (best >= 10 || (best >= 6 && noGain >= 2))) break;
+
+    // محاولة واحدة على مصدر (أصلي أو مدوّر) — بترجع عدد الأصناف الجديد
+    async function run(at, s, sww, shh, bx, rot) {
+      attemptNo++;
       if (onStep) onStep(at.label);
       await w.setParameters({ tessedit_pageseg_mode: at.psm, tessedit_char_whitelist: '' });
-      var cv = O.prepare(src, sw, sh, { targetW: at.targetW, border: at.border,
-        blur: at.blur, box: box });
+      var cv = O.prepare(s, sww, shh, { targetW: at.targetW, border: at.border,
+        blur: at.blur, box: bx });
       var scale = O.lastScale, border = O.lastBorder;
-      diag.push('محاولة ' + (ai + 1) + ' عرض' + at.targetW + ' psm' + at.psm
+      diag.push('محاولة ' + attemptNo + ' عرض' + at.targetW + ' psm' + at.psm
         + (at.border ? ' إطار' + at.border : '') + (at.blur ? ' تنعيم' : '')
+        + (rot ? ' تدوير' + rot + '°' : '')
         + ' canvas ' + cv.width + 'x' + cv.height);
       var res = await w.recognize(cv);
       var t = (res && res.data && res.data.text) || '';
+      var before = best;
       text = text ? text + '\n' + t : t;
-      O.lastLines = O.lastLines.concat(linesFrom(res, box, scale, border));
       var now = O.parse(text).items.length;
+      // سطور الاتجاه الغلط ما تلوثش بحث رقم المورد: تتسجل بس لو جابت أصناف
+      if (!rot || now > before) {
+        O.lastLines = O.lastLines.concat(linesFrom(res, bx, scale, border));
+        if (rot && now > before) O.lastPaper = bx;
+      }
       noGain = now > best ? 0 : noGain + 1;
       best = now;
       diag[diag.length - 1] += ' ← أصناف ' + best;
+      return now - before;
+    }
+    function strong() { return best >= 10 || (best >= 6 && noGain >= 2); }
+
+    // تجربة تدوير: عرض1300 psm11 كان الأقوى على ورقة مائلة حقيقية
+    // (9/10 بصفر غلط، بينما psm6 على نفس المدوّرة جاب 0) — psm11 بيقرا
+    // أجزاء متفرقة فبيتحمل الجدول الصغير والكتابة اليدوية فوقه.
+    var PROBE = { targetW: 1300, psm: '11', label: 'بحاول أدوّر الورقة…' };
+    var ROT_EXTRA = [
+      { targetW: 1600, psm: '11', label: 'بحاول على الورقة المدوّرة…' },
+      { targetW: 1300, border: 50, psm: '6', label: 'بحاول على الورقة المدوّرة…' }
+    ];
+    var rotCache = {};
+    async function probe(deg) {
+      if (!rotCache[deg]) {
+        var r = rotated(src, sw, sh, deg);
+        r.box = paperBox(r.cv, r.w, r.h) || { x: 0, y: 0, w: r.w, h: r.h };
+        rotCache[deg] = r;
+      }
+      var r = rotCache[deg];
+      return run(PROBE, r.cv, r.w, r.h, r.box, deg);
+    }
+    async function finishRotated(deg) {
+      var r = rotCache[deg];
+      for (var i = 0; i < ROT_EXTRA.length && !strong(); i++) {
+        await run(ROT_EXTRA[i], r.cv, r.w, r.h, r.box, deg);
+      }
+    }
+    // بنجرّب الاتجاهين وبنكمل في الرابح؛ بيرجع true لو التدوير جاب أصناف
+    async function trySideways() {
+      var g1 = await probe(-90);
+      if (strong()) { await finishRotated(-90); return true; }
+      var g2 = await probe(90);
+      if (g1 <= 0 && g2 <= 0) return false;
+      await finishRotated(g1 >= g2 ? -90 : 90);
+      return true;
+    }
+
+    var rotatedDone = false, sidewaysTried = false;
+    for (var ai = 0; ai < attempts.length; ai++) {
+      if (ai > 0 && strong()) break;
+      // صفر أصناف بعد محاولتين = غالبًا الورقة مائلة؛ منضيّعش باقي
+      // المحاولات على الاتجاه الغلط قبل ما نجرّب التدوير
+      if (ai === 2 && best === 0) {
+        sidewaysTried = true;
+        rotatedDone = await trySideways();
+        if (rotatedDone) break;
+      }
+      await run(attempts[ai], src, sw, sh, box, 0);
+    }
+    // نتيجة ضعيفة بعد كل المحاولات المعدولة: جرّب المائلة ثم المقلوبة
+    if (!rotatedDone && best < 3) {
+      if (!sidewaysTried) rotatedDone = await trySideways();
+      if (!rotatedDone && best < 3) {
+        var g180 = await probe(180);
+        if (g180 > 0) await finishRotated(180);
+      }
     }
     // نرجّع الإعدادات الافتراضية لأي قراءة جاية
     try { await w.setParameters({ tessedit_pageseg_mode: '4', tessedit_char_whitelist: '' }); } catch (e) {}
