@@ -729,6 +729,46 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 .instant-preview .instant-name{font-size:15.5px}
 @media (max-width:430px){.instant-grid{grid-template-columns:repeat(2,1fr)}.instant-card{bottom:calc(80px + env(safe-area-inset-bottom))}}
 
+/* v15: أزرار المسح المباشر الكبيرة */
+.live-actions{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:10px;z-index:4}
+.live-actions[hidden]{display:none !important}
+.live-actions button{flex:1;height:58px;border-radius:16px;font-size:17px;font-weight:800;color:#fff;
+  box-shadow:0 8px 20px rgba(0,0,0,.4)}
+.live-stop{background:#dc2626}
+.live-stop:active{background:#b91c1c}
+.live-finish{background:#16a34a}
+.live-finish:active{background:#15803d}
+
+/* v15: شاشة قفل PIN */
+.lock{position:fixed;inset:0;z-index:120;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
+.lock[hidden]{display:none !important}
+.lock-box{width:100%;max-width:340px;text-align:center}
+.lock-box h2{margin:0 0 6px;font-size:22px;font-weight:800}
+.lock-box .lock-sub{color:var(--dim);font-size:14px;margin-bottom:18px;line-height:1.6}
+.lock-pin{width:100%;height:64px;text-align:center;font-size:30px;font-weight:800;letter-spacing:8px;
+  border:1.5px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);
+  direction:ltr;font-variant-numeric:tabular-nums}
+.lock-pin:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.18)}
+.lock-err{color:var(--bad);font-weight:700;font-size:14px;min-height:22px;margin:10px 0 4px}
+.lock-box .btn{width:100%;flex:none}
+@keyframes lockShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-9px)}40%{transform:translateX(9px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+.lock-box.shake{animation:lockShake .45s ease}
+
+/* v15: نموذج تعديل الدليل + إعداد PIN */
+.gf{display:flex;flex-direction:column;gap:10px}
+.gf label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;color:var(--dim)}
+.gf input{padding:13px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);
+  font-size:16px;font-family:inherit;color:var(--ink);-webkit-user-select:text;user-select:text}
+.gf input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.16)}
+.gf .gf-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gf-err{color:var(--bad);font-weight:700;font-size:14px;line-height:1.6}
+.gf textarea{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);
+  font-family:ui-monospace,Menlo,monospace;font-size:12px;direction:ltr;text-align:left;color:var(--ink);
+  -webkit-user-select:text;user-select:text;word-break:break-all}
+.pick-edit{flex:0 0 auto;align-self:center;padding:10px 12px;border-radius:12px;background:var(--accent-soft);
+  color:var(--accent);font-size:12.5px;font-weight:800;min-height:var(--tap)}
+div.pick{cursor:pointer}
+
 </style>
 </head>
 <body>
@@ -771,6 +811,10 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
   <div class="cam-tools">
     <button id="btnLive" class="tool">مسح باركود مباشر</button>
   </div>
+  <div class="live-actions" id="liveActions" hidden>
+    <button id="btnStopLive" class="live-stop">■ إيقاف المسح</button>
+    <button id="btnFinishLive" class="live-finish">خلصت، صدّر ✓</button>
+  </div>
   <div class="cam-busy" id="camBusy" hidden>
     <div class="spin"></div>
     <div class="cam-busy-t">بقرا الصورة…</div>
@@ -799,6 +843,17 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
 <div id="instantCard" class="instant-card" hidden role="status" aria-live="polite"></div>
 <div id="toast" class="toast" hidden></div>
+
+<div id="lockScreen" class="lock" hidden>
+  <div class="lock-box" id="lockBox">
+    <h2>🔒 مسح فاتورة</h2>
+    <div class="lock-sub">البرنامج مقفول — أدخل الـPIN عشان تشتغل</div>
+    <input id="lockPin" class="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*"
+      maxlength="6" autocomplete="off" aria-label="PIN">
+    <div class="lock-err" id="lockErr"></div>
+    <button id="btnUnlock" class="btn primary">فتح</button>
+  </div>
+</div>
 
 <div id="boot" class="boot">
   <div class="boot-inner">
@@ -1111,6 +1166,132 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       unit: m.units[i], supplier: m.suppliers[i],
       cost: m.costs[i], price: m.prices[i]
     };
+  };
+
+  /* ===== v15: تعديل صنف في الدليل =====
+     الدليل الأصلي محفوظ كملف خام في IndexedDB ومش بنعيد كتابته (٤٦٠ ألف صنف).
+     التعديلات بتتحفظ كطبقة صغيرة (masterEdits) مفتاحها الكود/الباركود الأصلي،
+     وبتتطبق على الفهارس في الذاكرة بعد كل تحميل للدليل، فالبحث والمطابقة
+     بيشتغلوا بالقيم الجديدة فورًا. الفواتير القديمة بتفضل بقيمها المسجلة. */
+  A.masterEdits = {};        // origKey -> record
+  A._editOrig = {};          // idx -> origKey (عشان التعديل التاني يحتفظ بالأصل)
+
+  function idxList(v) { return v === undefined ? [] : (Array.isArray(v) ? v : [v]); }
+  function removeIdx(map, key, i) {
+    if (!key) return;
+    var v = map.get(key);
+    if (v === undefined) return;
+    if (!Array.isArray(v)) { if (v === i) map.delete(key); return; }
+    var at = v.indexOf(i);
+    if (at >= 0) v.splice(at, 1);
+    if (!v.length) map.delete(key);
+    else if (v.length === 1) map.set(key, v[0]);
+  }
+  function barcodeKeys(nb) {
+    var ks = [];
+    if (nb) { ks.push(nb); if (nb.length === 12) ks.push(nb + ean13Check(nb)); }
+    return ks;
+  }
+
+  A.findGuideIdx = function (code, barcode) {
+    var m = A.master, nc = A.norm(code), nb = A.norm(barcode);
+    if (nc && m.byCode.has(nc)) return idxList(m.byCode.get(nc))[0];
+    if (nb && m.byBarcode.has(nb)) return idxList(m.byBarcode.get(nb))[0];
+    return -1;
+  };
+
+  // بيطبق قيم جديدة على صنف في الذاكرة + الفهارس. بيرجع {ok} أو {error}
+  function applyGuideValues(idx, f) {
+    var m = A.master;
+    if (idx < 0 || idx >= m.names.length) return { error: 'الصنف مش موجود في الدليل الحالي' };
+    var nc = A.norm(f.code), nb = A.norm(f.barcode);
+    if (!nc && !nb) return { error: 'لازم كود أو باركود على الأقل' };
+    // تعارض: الكود/الباركود الجديد بتاع صنف تاني؟
+    var i, list;
+    if (nc) {
+      list = idxList(m.byCode.get(nc));
+      for (i = 0; i < list.length; i++) if (list[i] !== idx)
+        return { error: 'الكود ' + f.code + ' مستخدم لصنف تاني: ' + m.names[list[i]] };
+    }
+    var bks = barcodeKeys(nb);
+    for (var k = 0; k < bks.length; k++) {
+      list = idxList(m.byBarcode.get(bks[k]));
+      for (i = 0; i < list.length; i++) if (list[i] !== idx)
+        return { error: 'الباركود ' + f.barcode + ' مستخدم لصنف تاني: ' + m.names[list[i]] };
+    }
+    // شيل الفهارس القديمة وحط الجديدة
+    removeIdx(m.byCode, A.norm(m.codes[idx]), idx);
+    var oldBks = barcodeKeys(A.norm(m.barcodes[idx]));
+    for (k = 0; k < oldBks.length; k++) removeIdx(m.byBarcode, oldBks[k], idx);
+    var nameChanged = (f.name || '') !== m.names[idx];
+    m.names[idx] = f.name || '(بدون اسم)';
+    m.barcodes[idx] = nb ? String(f.barcode).trim() : '';
+    m.codes[idx] = nc ? String(f.code).trim() : '';
+    m.units[idx] = f.unit || '';
+    m.suppliers[idx] = f.supplier || '';
+    var c = parseFloat(f.cost), p = parseFloat(f.price);
+    m.costs[idx] = isFinite(c) ? c : NaN;
+    m.prices[idx] = isFinite(p) ? p : NaN;
+    if (isFinite(c) || isFinite(p)) m.hasPrice = true;
+    if (nc) putIdx(m.byCode, nc, idx);
+    for (k = 0; k < bks.length; k++) putIdx(m.byBarcode, bks[k], idx);
+    // قائمة الموردين: ضيف/حدّث اسم المورد
+    if (f.supplier) {
+      var found = null;
+      for (i = 0; i < m.supplierList.length; i++)
+        if (String(m.supplierList[i].no) === String(f.supplier)) { found = m.supplierList[i]; break; }
+      if (!found) { found = { no: String(f.supplier), name: '' }; m.supplierList.push(found); }
+      if (f.supName) found.name = f.supName;
+    }
+    if (nameChanged && m.searchReady) {   // فهرس بحث الاسم يتبني من جديد على دفعات
+      m.searchReady = false; m.normReady = false;
+      setTimeout(function () { A.buildNormNames(false); }, 0);
+    }
+    return { ok: true };
+  }
+
+  // تعديل من المستخدم: يطبق فورًا ويحفظ الطبقة في IndexedDB
+  A.updateGuideItem = function (idx, f) {
+    var m = A.master;
+    var origKey = A._editOrig[idx];
+    var origCode, origBarcode;
+    if (origKey && A.masterEdits[origKey]) {
+      origCode = A.masterEdits[origKey].origCode;
+      origBarcode = A.masterEdits[origKey].origBarcode;
+    } else {
+      origCode = m.codes[idx] || '';
+      origBarcode = m.barcodes[idx] || '';
+      origKey = A.norm(origCode) ? ('c:' + A.norm(origCode)) : ('b:' + A.norm(origBarcode));
+    }
+    var res = applyGuideValues(idx, f);
+    if (!res.ok) return Promise.resolve(res);
+    A.masterEdits[origKey] = {
+      origCode: origCode, origBarcode: origBarcode,
+      code: f.code || '', barcode: f.barcode || '', name: f.name || '',
+      supplier: f.supplier || '', supName: f.supName || '', unit: f.unit || '',
+      cost: f.cost, price: f.price, at: Date.now()
+    };
+    A._editOrig[idx] = origKey;
+    return A.idbSet('masterEdits', A.masterEdits)
+      .then(function () { return { ok: true }; })
+      .catch(function () { return { ok: true, warn: 'اتعدل في الجلسة دي بس الحفظ على الجهاز فشل' }; });
+  };
+
+  // بعد تحميل الدليل: طبّق التعديلات المحفوظة
+  A.applyMasterEdits = function () {
+    return A.idbGet('masterEdits').then(function (edits) {
+      A.masterEdits = (edits && typeof edits === 'object') ? edits : {};
+      A._editOrig = {};
+      var keys = Object.keys(A.masterEdits), applied = 0;
+      for (var i = 0; i < keys.length; i++) {
+        var rec = A.masterEdits[keys[i]];
+        var idx = A.findGuideIdx(rec.origCode, rec.origBarcode);
+        if (idx < 0) continue;   // الصنف مش في الدليل ده — التعديل محفوظ لما يرجع
+        var res = applyGuideValues(idx, rec);
+        if (res.ok) { A._editOrig[idx] = keys[i]; applied++; }
+      }
+      return applied;
+    }).catch(function () { return 0; });
   };
 
   /* فهرس بحث الاسم:
@@ -2306,6 +2487,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       + '<b>' + line.qty + '</b><button data-instant="plus" aria-label="زيادة الكمية">+</button></div>'
       + '<span class="sp"></span>'
       + (!line.matched ? '<button class="instant-act primary" data-instant="choose">اختار الصنف</button>' : '')
+      + (line.matched ? '<button class="instant-act" data-instant="guide">تعديل في الدليل</button>' : '')
       + '<button class="instant-act danger" data-instant="del">حذف</button>'
       + '</div>';
     el.hidden = false;
@@ -2388,6 +2570,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       var L = findLine(instantState.lineId);
       if (!L) { A.hideInstant(); return; }
       if (act === 'choose') { A.hideInstant(); A.sheets.editLine(L); return; }
+      if (act === 'guide') { A.hideInstant(); A.sheets.editGuideItem(L); return; }
       if (act === 'plus' || act === 'minus') {
         A.setQty(L.id, L.qty + (act === 'plus' ? 1 : -1));
         A.ui.render();
@@ -2816,6 +2999,18 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     $('camBox').classList.toggle('live', on);
     $('camMsg').hidden = !on;
     $('camMsg').textContent = live ? 'مسح مباشر — وجّه على الباركود' : 'صوّر الورقة كلها في الكادر';
+    // v15: زرارين كبار واضحين أثناء المسح المباشر، والزرار الصغير بيختفي
+    var la = $('liveActions');
+    if (la) la.hidden = !(on && live);
+    $('btnLive').hidden = !!(on && live);
+  }
+
+  function stopLive(exportAfter) {
+    A.scan.autoScan = false;
+    A.scan.stop();
+    setModeUI(false);
+    $('btnLive').textContent = 'مسح باركود مباشر';
+    if (exportAfter) A.sheets.exportSheet();
   }
 
   function bindBars() {
@@ -2824,13 +3019,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
     // المسح المباشر (باركود) — اختيار تحت
     $('btnLive').addEventListener('click', async function () {
-      if (A.scan.running) {
-        A.scan.autoScan = false;
-        A.scan.stop();
-        setModeUI(false);
-        $('btnLive').textContent = 'مسح باركود مباشر';
-        return;
-      }
+      if (A.scan.running) { stopLive(false); return; }
       A.scanMode = 'live';
       A.scan.autoScan = true;
       var ok = await A.scan.start();
@@ -2852,8 +3041,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       var on = await A.scan.toggleTorch();
       $('btnTorch').style.opacity = on ? '1' : '.5';
     });
+    $('btnStopLive').addEventListener('click', function () { stopLive(false); });
+    $('btnFinishLive').addEventListener('click', function () { stopLive(true); });
     $('btnManual').addEventListener('click', function () { A.sheets.manual(); });
-    $('btnExport').addEventListener('click', function () { A.sheets.exportSheet(); });
+    $('btnExport').addEventListener('click', function () {
+      if (A.scan.running) stopLive(true); else A.sheets.exportSheet();
+    });
     $('supplierChip').addEventListener('click', function () { A.sheets.supplier(); });
     $('invoiceChip').addEventListener('click', function () { A.sheets.invoices(); });
     $('btnInvoices').addEventListener('click', function () { A.sheets.invoices(); });
@@ -2901,14 +3094,14 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     if (isFinite(it.cost)) bits.push('تكلفة ' + A.fmt(it.cost));
     if (isFinite(it.price)) bits.push('بيع ' + A.fmt(it.price));
     var sup = it.supplier ? (it.supplier + (A.supplierName(it.supplier) ? ' — ' + A.supplierName(it.supplier) : '')) : '—';
-    return '<button class="pick" data-i="' + i + '">'
+    return '<div class="pick" data-i="' + i + '">'
       + '<div class="pick-main">'
       + '<div class="pick-name">' + A.esc(it.name) + '</div>'
       + '<div class="pick-meta">كود <span class="num">' + A.esc(it.code || '—') + '</span>'
       + ' · باركود <span class="num">' + A.esc(it.barcode || '—') + '</span>'
       + ' · مورد ' + A.esc(sup) + ' · وحدة ' + A.esc(it.unit || '—') + '</div>'
       + (bits.length ? '<div class="pick-meta">' + A.esc(bits.join(' · ')) + '</div>' : '')
-      + '</div></button>';
+      + '</div><button class="pick-edit" data-edit-i="' + i + '">تعديل في الدليل</button></div>';
   }
   function bindInstantSearch(q, listEl, opts) {
     opts = opts || {};
@@ -2923,6 +3116,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         + (note ? '<div class="sheet-sub" style="margin-top:8px">' + A.esc(note) + '</div>' : '');
     }
     listEl.addEventListener('click', function (ev) {
+      var eb = ev.target.closest('[data-edit-i]');
+      if (eb) {
+        var er = current[+eb.getAttribute('data-edit-i')];
+        if (er) A.sheets.editGuideItem(er.item || er);
+        return;
+      }
       var el = ev.target.closest('.pick[data-i]');
       if (!el) return;
       var r = current[+el.getAttribute('data-i')];
@@ -3141,6 +3340,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       + '<div class="list-pick" id="pickList" style="margin-top:10px"></div>'
       + '<div style="display:flex;gap:8px;margin-top:12px">'
       + '<button class="btn ghost" data-x="qty">الكمية: ' + line.qty + '</button>'
+      + (line.matched ? '<button class="btn ghost" data-x="guide">تعديل في الدليل</button>' : '')
       + '<button class="btn danger" data-x="del">حذف السطر</button>'
       + '</div>';
 
@@ -3168,6 +3368,7 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         if (!b) return;
         var act = b.getAttribute('data-x');
         if (act === 'close') A.closeSheet();
+        else if (act === 'guide') { A.sheets.editGuideItem(line); }
         else if (act === 'del') { if (!confirm('حذف السطر؟')) return; A.deleteLine(line.id); A.ui.render(); A.closeSheet(); A.toast('اتحذف'); }
         else if (act === 'qty') {
           A.closeSheet();
@@ -3322,12 +3523,72 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
     });
   };
 
+  /* ---------- v15: تعديل صنف في الدليل ---------- */
+  A.sheets.editGuideItem = function (src) {
+    if (!src) return;
+    var idx = (src.idx !== undefined && src.idx >= 0) ? src.idx : A.findGuideIdx(src.code, src.barcode);
+    if (idx < 0 || !A.master.loaded) { A.toast('الصنف مش موجود في الدليل الحالي', 3200); return; }
+    var it = A.itemAt(idx);
+    function val(v) { return A.esc(v === null || v === undefined || (typeof v === 'number' && !isFinite(v)) ? '' : v); }
+    var html = '<button class="sheet-x" data-x="close">✕</button>'
+      + '<h2>تعديل في الدليل</h2>'
+      + '<div class="sheet-sub">التعديل بيتحفظ على الجهاز وبيشتغل في البحث والمطابقة على طول. الفواتير القديمة بتفضل بقيمها اللي اتسجلت وقتها.</div>'
+      + '<div class="gf">'
+      + '<label>اسم الصنف<input id="gName" value="' + val(it.name) + '" autocomplete="off"></label>'
+      + '<div class="gf-row">'
+      + '<label>كود الصنف<input id="gCode" value="' + val(it.code) + '" inputmode="numeric" autocomplete="off"></label>'
+      + '<label>الباركود<input id="gBarcode" value="' + val(it.barcode) + '" inputmode="numeric" autocomplete="off"></label>'
+      + '</div>'
+      + '<div class="gf-row">'
+      + '<label>رقم المورد<input id="gSupNo" value="' + val(it.supplier) + '" inputmode="numeric" autocomplete="off"></label>'
+      + '<label>اسم المورد<input id="gSupName" value="' + val(A.supplierName(it.supplier)) + '" autocomplete="off"></label>'
+      + '</div>'
+      + '<div class="gf-row">'
+      + '<label>الوحدة<input id="gUnit" value="' + val(it.unit) + '" autocomplete="off"></label>'
+      + '<label>سعر التكلفة<input id="gCost" value="' + val(it.cost) + '" inputmode="decimal" autocomplete="off"></label>'
+      + '</div>'
+      + '<label>سعر البيع<input id="gPrice" value="' + val(it.price) + '" inputmode="decimal" autocomplete="off"></label>'
+      + '<div class="gf-err" id="gErr"></div>'
+      + '<button class="btn primary wide" data-x="save">حفظ في الدليل</button>'
+      + '</div>';
+    A.openSheet(html, function (root) {
+      root.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-x]');
+        if (!b) return;
+        var act = b.getAttribute('data-x');
+        if (act === 'close') { A.closeSheet(); return; }
+        if (act !== 'save') return;
+        function g(id) { return root.querySelector(id).value.trim(); }
+        var f = {
+          name: g('#gName'), code: g('#gCode'), barcode: g('#gBarcode'),
+          supplier: g('#gSupNo'), supName: g('#gSupName'), unit: g('#gUnit'),
+          cost: g('#gCost') === '' ? NaN : parseFloat(g('#gCost').replace(',', '.')),
+          price: g('#gPrice') === '' ? NaN : parseFloat(g('#gPrice').replace(',', '.'))
+        };
+        var err = root.querySelector('#gErr');
+        if (!f.name) { err.textContent = 'اسم الصنف فاضي'; return; }
+        if ((g('#gCost') !== '' && !isFinite(f.cost)) || (g('#gPrice') !== '' && !isFinite(f.price))) {
+          err.textContent = 'سعر التكلفة/البيع لازم يكون رقم'; return;
+        }
+        b.disabled = true;
+        A.updateGuideItem(idx, f).then(function (res) {
+          b.disabled = false;
+          if (!res.ok) { err.textContent = res.error || 'التعديل ما اتحفظش'; return; }
+          A.closeSheet();
+          A.ui.render();
+          A.ui.masterChip();
+          A.toast(res.warn || 'اتعدل في الدليل ✓', res.warn ? 4200 : 2400);
+        });
+      });
+    });
+  };
+
   /* ---------- الإعدادات ---------- */
   A.sheets.settings = function () {
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>نسخة التطبيق: v14</b> · 28 ديسمبر 2026 · قراءة الورقة المائلة/المقلوبة</div>'
+      + '<div class="sheet-sub"><b>نسخة التطبيق: v15</b> · 31 ديسمبر 2026 · قفل PIN (تفعيل) + تعديل الدليل + إيقاف/تصدير المسح المباشر</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -3337,6 +3598,8 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
       + '<div style="display:flex;flex-direction:column;gap:8px">'
       + '<button class="btn primary wide" data-x="import">استيراد دليل الأصناف (‎.gz أو .tsv أو .csv)</button>'
       + (m.loaded ? '<button class="btn ghost wide" data-x="dropmaster">حذف الدليل من الجهاز</button>' : '')
+      + '<button class="btn ghost wide" data-x="pin">قفل البرنامج بـPIN' + (A.pinLockActive && A.pinLockActive() ? ' (شغال ✓)' : '') + '</button>'
+      + (A.pinLockActive && A.pinLockActive() ? '<button class="btn ghost wide" data-x="locknow">قفل الآن 🔒</button>' : '')
       + '<button class="btn ghost wide" data-x="clear">مسح أصناف الفاتورة الحالية</button>'
       + '<button class="btn ghost wide" data-x="ocrtext">نسخ نص آخر قراءة (تشخيص)</button>'
       + '</div>'
@@ -3349,9 +3612,12 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
         if (!b) return;
         var act = b.getAttribute('data-x');
         if (act === 'close') A.closeSheet();
+        else if (act === 'pin') { A.sheets.pinSetup(); }
+        else if (act === 'locknow') { A.lockNow(); }
         else if (act === 'import') { A.closeSheet(); A.pickMasterFile(); }
         else if (act === 'dropmaster') {
-          A.idbDel('master').then(function () {
+          Promise.all([A.idbDel('master'), A.idbDel('masterEdits')]).then(function () {
+            A.masterEdits = {}; A._editOrig = {};
             A.resetMaster();
             A.ui.masterChip();
             A.closeSheet();
@@ -4530,6 +4796,155 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
 
 })();
 </script>
+<script>/* app.pin.js — v15: قفل البرنامج بـPIN واحد مشترك
+   التفعيل: PIN_HASH فاضي في v15 فالقفل مش شغال. عبدالرحمن بيولّد كود الإعداد
+   (الهاش) من الإعدادات ويبعته لـClaude، فيتحط هنا في v16 وساعتها أي جهاز
+   يفتح اللينك لازم يدخل الـPIN. الـPIN نفسه مش بيتحفظ ولا بيتبعت أبدًا. */
+(function () {
+  'use strict';
+  var A = window.A;
+  function $(id) { return document.getElementById(id); }
+
+  A.PIN_HASH = '';   // v16: يتحط هنا هاش SHA-256 اللي عبدالرحمن هيولّده
+  A.PIN_SALT = 'invoice-scan-pin-v1:';
+  var SESSION_KEY = 'invoice_scan_unlocked';
+  var fails = 0, busyUntil = 0;
+
+  A.pinLockActive = function () { return !!A.PIN_HASH; };
+
+  A.hashPin = function (pin) {
+    var data = new TextEncoder().encode(A.PIN_SALT + String(pin));
+    return crypto.subtle.digest('SHA-256', data).then(function (buf) {
+      return Array.from(new Uint8Array(buf)).map(function (b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+    });
+  };
+
+  function showLock() {
+    var el = $('lockScreen');
+    if (!el) return;
+    el.hidden = false;
+    $('lockErr').textContent = '';
+    var inp = $('lockPin');
+    inp.value = '';
+    setTimeout(function () { inp.focus(); }, 150);
+  }
+  A.lockNow = function () {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+    if (A.scan && A.scan.running) {
+      A.scan.autoScan = false; A.scan.stop();
+      var la = $('liveActions'); if (la) la.hidden = true;
+      var bl = $('btnLive'); if (bl) { bl.hidden = false; bl.textContent = 'مسح باركود مباشر'; }
+      var cb = $('camBox'); if (cb) cb.classList.remove('live');
+    }
+    if (A.closeSheet) A.closeSheet();
+    if (A.hideInstant) A.hideInstant();
+    showLock();
+  };
+
+  function tryUnlock() {
+    var now = Date.now();
+    if (now < busyUntil) return;
+    var pin = $('lockPin').value.trim();
+    if (!/^\d{4,6}$/.test(pin)) { $('lockErr').textContent = 'الـPIN من 4 لـ6 أرقام'; return; }
+    A.hashPin(pin).then(function (h) {
+      if (h === A.PIN_HASH) {
+        fails = 0;
+        try { sessionStorage.setItem(SESSION_KEY, '1'); } catch (e) {}
+        $('lockScreen').hidden = true;
+        $('lockPin').value = '';
+      } else {
+        fails++;
+        var wait = Math.min(1000 * fails, 8000);
+        busyUntil = Date.now() + wait;
+        $('lockErr').textContent = 'PIN غلط — استنى ' + Math.round(wait / 1000) + ' ثانية وحاول تاني';
+        var box = $('lockBox');
+        box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
+        $('lockPin').value = '';
+        $('btnUnlock').disabled = true;
+        setTimeout(function () { $('btnUnlock').disabled = false; $('lockPin').focus(); }, wait);
+      }
+    }).catch(function () {
+      $('lockErr').textContent = 'المتصفح مش بيدعم التشفير هنا — افتح اللينك الرسمي';
+    });
+  }
+
+  function bindLock() {
+    var btn = $('btnUnlock'), inp = $('lockPin');
+    if (!btn || !inp) return;
+    btn.addEventListener('click', tryUnlock);
+    inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') tryUnlock(); });
+    inp.addEventListener('input', function () { inp.value = inp.value.replace(/\D/g, '').slice(0, 6); });
+  }
+
+  // توليد كود الإعداد من الإعدادات (الـPIN بيتحول لهاش على الجهاز بس)
+  A.sheets = A.sheets || {};
+  A.sheets.pinSetup = function () {
+    var active = A.pinLockActive();
+    var html = '<button class="sheet-x" data-x="close">✕</button>'
+      + '<h2>قفل البرنامج بـPIN</h2>'
+      + '<div class="sheet-sub">'
+      + (active
+          ? 'القفل شغال دلوقتي: أي جهاز يفتح اللينك لازم يدخل الـPIN. لو عايز تغيّره، ولّد كود إعداد جديد وابعهولي.'
+          : 'اختار PIN من 4 لـ6 أرقام واكتبه مرتين. البرنامج هيطلعلك <b>كود إعداد</b> (مش الـPIN نفسه) — ابعتهولي في رسالة وأنا أفعّل القفل في التحديث اللي بعده، وساعتها محدش هيشغّل البرنامج من أي جهاز من غير الـPIN بتاعك.')
+      + '</div>'
+      + '<div class="gf">'
+      + '<label>الـPIN الجديد<input id="pin1" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>'
+      + '<label>اكتبه تاني للتأكيد<input id="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off"></label>'
+      + '<div class="gf-err" id="pinErr"></div>'
+      + '<button class="btn primary wide" data-x="gen">ولّد كود الإعداد</button>'
+      + '<div id="pinOut" hidden>'
+      + '<label>كود الإعداد — ابعته لـClaude زي ما هو<textarea id="pinCode" rows="3" readonly></textarea></label>'
+      + '<button class="btn ghost wide" data-x="copy" style="margin-top:8px">نسخ الكود</button>'
+      + '<div class="sheet-sub" style="margin-top:10px">الكود ده مش الـPIN، بس ما تنشروش على العام — ابعتهولي أنا بس. وافتكر الـPIN كويس: لو نسيته بعد تفعيل القفل مش هتعرف تفتح البرنامج غير بتحديث مني.</div>'
+      + '</div></div>';
+    A.openSheet(html, function (root) {
+      root.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-x]');
+        if (!b) return;
+        var act = b.getAttribute('data-x');
+        if (act === 'close') A.closeSheet();
+        else if (act === 'copy') {
+          var ta = root.querySelector('#pinCode');
+          ta.focus(); ta.select();
+          var done = function () { A.toast('اتنسخ — الصقه في رسالة لـClaude', 3200); };
+          if (navigator.clipboard && navigator.clipboard.writeText)
+            navigator.clipboard.writeText(ta.value).then(done, function () { try { document.execCommand('copy'); done(); } catch (e) {} });
+          else { try { document.execCommand('copy'); done(); } catch (e) {} }
+        } else if (act === 'gen') {
+          var p1 = root.querySelector('#pin1').value.trim();
+          var p2 = root.querySelector('#pin2').value.trim();
+          var err = root.querySelector('#pinErr');
+          if (!/^\d{4,6}$/.test(p1)) { err.textContent = 'الـPIN لازم يكون من 4 لـ6 أرقام'; return; }
+          if (p1 !== p2) { err.textContent = 'المرتين مش زي بعض — راجع الـPIN'; return; }
+          err.textContent = '';
+          A.hashPin(p1).then(function (h) {
+            root.querySelector('#pinCode').value = h;
+            root.querySelector('#pinOut').hidden = false;
+            root.querySelector('#pin1').value = '';
+            root.querySelector('#pin2').value = '';
+            A.toast('كود الإعداد جاهز — انسخه وابعتهولي', 3600);
+          }).catch(function () {
+            err.textContent = 'المتصفح مش بيدعم التشفير هنا — افتح اللينك الرسمي';
+          });
+        }
+      });
+    });
+  };
+
+  A.__pinTest = { hashPin: A.hashPin, showLock: showLock };
+
+  // عند كل فتح/تحديث للصفحة: لو القفل مفعّل، اقفل (حتى لو اتفتح قبل كده في نفس التبويب)
+  function initLock() {
+    bindLock();
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+    if (A.pinLockActive()) showLock();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initLock);
+  else initLock();
+})();
+</script>
 <script>/* app.boot.js — التشغيل، استيراد دليل الأصناف */
 (function () {
   'use strict';
@@ -4623,8 +5038,11 @@ body.haslines .cam-tools,body.haslines #vDret{display:none}
           supMap.forEach(function (name, no) { arr.push({ no: no, name: name }); });
           arr.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
           A.master.supplierList = arr;
-          A.buildNormNames(false);   // فهرس البحث يتبني على دفعات فورًا، والمطابقة الدقيقة شغالة من قبل ما يخلص
-          resolve(A.master.count);
+          // v15: طبّق تعديلات الدليل المحفوظة قبل بناء فهرس بحث الاسم
+          A.applyMasterEdits().then(function () {
+            A.buildNormNames(false);   // فهرس البحث يتبني على دفعات فورًا، والمطابقة الدقيقة شغالة من قبل ما يخلص
+            resolve(A.master.count);
+          });
         }
       }
       step();
