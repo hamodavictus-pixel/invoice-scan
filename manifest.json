@@ -1,6 +1,6 @@
 {
-  "name": "مسح فاتورة مورد",
-  "short_name": "مسح فاتورة",
+  "name": "Excel Scanner",
+  "short_name": "Excel Scanner",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "./",
