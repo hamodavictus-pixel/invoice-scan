@@ -3588,7 +3588,7 @@ div.pick{cursor:pointer}
     var m = A.master;
     var html = '<button class="sheet-x" data-x="close">✕</button>'
       + '<h2>الإعدادات</h2>'
-      + '<div class="sheet-sub"><b>Excel Scanner · نسخة التطبيق: v15</b> · 31 ديسمبر 2026 · قفل PIN (تفعيل) + تعديل الدليل + إيقاف/تصدير المسح المباشر</div>'
+      + '<div class="sheet-sub"><b>Excel Scanner · نسخة التطبيق: v16</b> · 31 ديسمبر 2026 · تفعيل قفل PIN + تعديل الدليل + إيقاف/تصدير المسح المباشر</div>'
       + '<div class="sheet-sub">'
       + (m.loaded && m.count
           ? 'دليل الأصناف: ' + A.fmtInt(m.count) + ' صنف · ' + A.fmtInt((m.supplierList || []).length) + ' مورد'
@@ -4805,7 +4805,7 @@ div.pick{cursor:pointer}
   var A = window.A;
   function $(id) { return document.getElementById(id); }
 
-  A.PIN_HASH = '';   // v16: يتحط هنا هاش SHA-256 اللي عبدالرحمن هيولّده
+  A.PIN_HASH = 'eb8506f6c802216f2eb4da80b7727885b44f6ef2d70b2759a591af18bea80776';   // v16: قفل PIN مفعّل (هاش عبدالرحمن)
   A.PIN_SALT = 'invoice-scan-pin-v1:';
   var SESSION_KEY = 'invoice_scan_unlocked';
   var fails = 0, busyUntil = 0;
